@@ -1,0 +1,20 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.yumo233.mcadb.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [],
+  "client": [
+    "MouseHandlerMixin",
+    "InputConstantsMixin",
+    "MinecraftFocusMixin",
+    "AbstractContainerScreenMixin",
+    "GuiGraphicsTooltipMixin",
+    "BackupConfirmScreenMixin",
+    "ConfirmExperimentalFeaturesScreenMixin",
+    "AccessibilityOnboardingScreenMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

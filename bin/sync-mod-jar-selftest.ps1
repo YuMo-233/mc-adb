@@ -12,7 +12,7 @@ if (-not (Test-Path -LiteralPath $script:Script)) {
     [Console]::Error.WriteLine("sync-mod-jar selftest: 找不到 $script:Script")
     exit 1
 }
-$script:JarName = 'aiscaffold-1.0.0.jar'
+$script:JarName = 'mcadb-1.0.0.jar'
 
 $script:Checks = 0
 $script:BadChecks = 0
@@ -103,11 +103,14 @@ $decoyText = 'DECOY-BUILD-OUTPUT'
 $oldMd5 = $null
 $newMd5 = $null
 $decoyMd5 = $null
-$ws1 = Join-Path $script:Base 'ws1/run/mods/aiscaffold-1.0.0.jar'
-$ws2 = Join-Path $script:Base 'ws2/run/mods/aiscaffold-1.0.0.jar'
-$ws3 = Join-Path $script:Base 'ws3/run/mods/aiscaffold-1.0.0.jar'
-$decoy = Join-Path $script:Base 'ws1/build/libs/aiscaffold-1.0.0.jar'
-$newJar = Join-Path $script:Base 'dist/aiscaffold-1.0.0.jar'
+$ws1 = Join-Path $script:Base 'ws1/run/mods/mcadb-1.0.0.jar'
+$ws2 = Join-Path $script:Base 'ws2/run/mods/mcadb-1.0.0.jar'
+$ws3 = Join-Path $script:Base 'ws3/run/mods/mcadb-1.0.0.jar'
+$decoy = Join-Path $script:Base 'ws1/build/libs/mcadb-1.0.0.jar'
+$newJar = Join-Path $script:Base 'dist/mcadb-1.0.0.jar'
+# 改名 mc-adb 之前的分发 jar 带旧前缀，老工区里还留着，同步时要被删掉；别的模组的 jar 一根毫毛不碰。
+$legacyJar = Join-Path $script:Base 'ws1/run/mods/aiscaffold-1.0.0.jar'
+$otherJar = Join-Path $script:Base 'ws1/run/mods/othermod-2.0.jar'
 
 try {
     New-FixtureFile $ws1 $oldText
@@ -115,6 +118,8 @@ try {
     New-FixtureFile $ws3 $newText
     New-FixtureFile $decoy $decoyText
     New-FixtureFile $newJar $newText
+    New-FixtureFile $legacyJar $oldText
+    New-FixtureFile $otherJar $decoyText
     $oldMd5 = Get-Md5Of $ws1
     $newMd5 = Get-Md5Of $newJar
     $decoyMd5 = Get-Md5Of $decoy
@@ -139,6 +144,7 @@ try {
     Check 'ws2 untouched' ((Get-Md5Of $ws2) -eq $oldMd5) ''
     Check 'ws3 untouched' ((Get-Md5Of $ws3) -eq $newMd5) ''
     Check 'decoy untouched' ((Get-Md5Of $decoy) -eq $decoyMd5) ''
+    Check 'dry-run keeps old-name jar' ([IO.File]::Exists($legacyJar)) ''
     End-Test
 
     # ---- S2) 真跑：3 份 run/mods 全对齐，诱饵不动
@@ -148,6 +154,9 @@ try {
     Check 'copied=2' ($r.Text -match 'copied=2') ''
     Check 'failed=0' ($r.Text -match 'failed=0') ''
     Check 'ws1 now new' ((Get-Md5Of $ws1) -eq $newMd5) ''
+    Check 'old-name jar deleted' (-not [IO.File]::Exists($legacyJar)) $legacyJar
+    Check 'unrelated jar kept' ([IO.File]::Exists($otherJar)) $otherJar
+    Check 'summary reports legacy removal' ($r.Text -match 'legacy\s+:\s+removed 1') ''
     Check 'ws2 now new' ((Get-Md5Of $ws2) -eq $newMd5) ''
     Check 'ws3 still new' ((Get-Md5Of $ws3) -eq $newMd5) ''
     Check 'decoy untouched' ((Get-Md5Of $decoy) -eq $decoyMd5) ("md5=" + (Get-Md5Of $decoy))
@@ -168,7 +177,7 @@ try {
     Check 'build/libs target refused (exit 1)' ($r.Code -eq 1) ("code=" + $r.Code)
     Check 'refusal message' ($r.Text -match 'refusing to touch a path outside') ''
     Check 'decoy untouched after refusal' ((Get-Md5Of $decoy) -eq $decoyMd5) ''
-    $fresh = Join-Path $script:Base 'ws4/run/mods/aiscaffold-1.0.0.jar'
+    $fresh = Join-Path $script:Base 'ws4/run/mods/mcadb-1.0.0.jar'
     $r = Invoke-Sync @('-Jar', $newJar, '-Target', $fresh)
     Check 'missing target created (exit 0)' ($r.Code -eq 0) ("code=" + $r.Code)
     Check 'created=1' ($r.Text -match 'created=1') ''
@@ -184,10 +193,10 @@ try {
     Check 'no targets -> exit 0' ($r.Code -eq 0) ("code=" + $r.Code)
     Check 'says no target jars found' ($r.Text -match 'no target jars found') ''
     $decoyRoot = Join-Path $script:Base 'decoyonly'
-    New-FixtureFile (Join-Path $decoyRoot 'build/libs/aiscaffold-1.0.0.jar') $decoyText
+    New-FixtureFile (Join-Path $decoyRoot 'build/libs/mcadb-1.0.0.jar') $decoyText
     $r = Invoke-Sync @('-Jar', $newJar, '-Root', $decoyRoot)
     Check 'build/libs only -> no targets, exit 0' ($r.Code -eq 0 -and $r.Text -match 'no target jars found') ("code=" + $r.Code)
-    Check 'decoy in decoyonly untouched' ((Get-Md5Of (Join-Path $decoyRoot 'build/libs/aiscaffold-1.0.0.jar')) -eq $decoyMd5) ''
+    Check 'decoy in decoyonly untouched' ((Get-Md5Of (Join-Path $decoyRoot 'build/libs/mcadb-1.0.0.jar')) -eq $decoyMd5) ''
     $r = Invoke-Sync @('-Jar', (Join-Path $script:Base 'nope.jar'), '-Root', $script:Base)
     Check 'missing authoritative jar -> exit 1' ($r.Code -eq 1) ("code=" + $r.Code)
     Check 'says authoritative jar not found' ($r.Text -match 'authoritative jar not found') ''
@@ -209,22 +218,22 @@ try {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'mcadb') -Destination (Join-Path $b 'mcadb') -Recurse -Force
         Copy-Item -LiteralPath $script:Script -Destination (Join-Path $b 'sync-mod-jar.ps1') -Force
     }
-    $authJar = Join-Path $script:LBase 'build/libs/aiscaffold-1.0.0.jar'
+    $authJar = Join-Path $script:LBase 'build/libs/mcadb-1.0.0.jar'
     New-FixtureFile $authJar $newText
     $authMd5 = Get-Md5Of $authJar
     Check 'authoritative jar readable' ($null -ne $authMd5) ''
-    Check 'no authoritative jar next to the deep fake bin' (-not [IO.File]::Exists((Join-Path $script:LBase 'norepo/build/libs/aiscaffold-1.0.0.jar'))) ''
+    Check 'no authoritative jar next to the deep fake bin' (-not [IO.File]::Exists((Join-Path $script:LBase 'norepo/build/libs/mcadb-1.0.0.jar'))) ''
 
     $pA = Join-Path $script:LBase 'wsA'
     $pK = Join-Path $script:LBase 'wsK'
     $pB = Join-Path $script:LBase 'wsB'
     $pC = Join-Path $script:LBase 'wsC'
     $pD = Join-Path $script:LBase 'wsD'
-    $wsA = Join-Path $pA 'run/mods/aiscaffold-1.0.0.jar'
-    $wsK = Join-Path $pK 'run/mods/aiscaffold-1.0.0.jar'
-    $wsB = Join-Path $pB 'run/mods/aiscaffold-1.0.0.jar'
-    $wsC = Join-Path $pC 'run/mods/aiscaffold-1.0.0.jar'
-    $wsD = Join-Path $pD 'run/mods/aiscaffold-1.0.0.jar'
+    $wsA = Join-Path $pA 'run/mods/mcadb-1.0.0.jar'
+    $wsK = Join-Path $pK 'run/mods/mcadb-1.0.0.jar'
+    $wsB = Join-Path $pB 'run/mods/mcadb-1.0.0.jar'
+    $wsC = Join-Path $pC 'run/mods/mcadb-1.0.0.jar'
+    $wsD = Join-Path $pD 'run/mods/mcadb-1.0.0.jar'
     New-FixtureFile $wsA $oldText
     New-FixtureFile $wsK $oldText
     New-FixtureFile $wsC $newText
@@ -233,7 +242,7 @@ try {
     New-FixtureFile ($wsK + '.keep') ''
     [void][IO.Directory]::CreateDirectory((Join-Path $pB 'run/mods'))
     # wsA 里放一份 build/libs 诱饵：证明 launch 这条路也只认 run/mods
-    $wsADecoy = Join-Path $pA 'build/libs/aiscaffold-1.0.0.jar'
+    $wsADecoy = Join-Path $pA 'build/libs/mcadb-1.0.0.jar'
     New-FixtureFile $wsADecoy $decoyText
     foreach ($w in @($pA, $pK, $pB, $pC, $pD)) {
         New-FixtureFile (Join-Path $w 'gradlew.bat') "@echo off`r`nrem stub gradlew: never starts a client`r`n"

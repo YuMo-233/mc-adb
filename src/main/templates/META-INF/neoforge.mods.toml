@@ -1,4 +1,4 @@
-# This is the neoforge.mods.toml file for AI Scaffold. It contains data relating to loading mods.
+# This is the neoforge.mods.toml file for mc-adb. It contains data relating to loading mods.
 # The overall format is standard TOML format, v0.5.0.
 # Find more information on toml format here:  https://github.com/toml-lang/toml
 
@@ -12,7 +12,7 @@ loaderVersion="${loader_version_range}" #mandatory
 license="${mod_license}"
 
 # A URL to a page where users can report issues with this mod
-issueTrackerURL="https://github.com/YuMo-233/mc-ai-scaffold/issues"
+issueTrackerURL="https://github.com/YuMo-233/mc-adb/issues"
 
 # A list of mods - how many allowed here is determined by the individual mod loader
 [[mods]] #mandatory
@@ -30,11 +30,11 @@ displayName="${mod_name}" #mandatory
 authors="郁子酱 (YuMo233)"
 
 # A URL to a page where users can find out more about this mod (optional)
-displayURL="https://github.com/YuMo-233/mc-ai-scaffold"
+displayURL="https://github.com/YuMo-233/mc-adb"
 
 # The description text for the mod (multi line!) (#mandatory)
 description='''
-AI Scaffold —— Minecraft 版 ADB（Android Debug Bridge）。
+mc-adb —— Minecraft 版 ADB（Android Debug Bridge）。
 
 给世界开一个 AI 可调用的函数注册表：别的模组把自己的功能注册进来，AI（或人）通过本地 HTTP 接口或游戏内 /scaffold 指令查状态、调函数、定时触发。像调试一个安卓应用一样调试 Minecraft 模组。
 '''
@@ -43,7 +43,7 @@ AI Scaffold —— Minecraft 版 ADB（Android Debug Bridge）。
 # 只改客户端的两处 vanilla 行为（MouseHandler 的抓/放指针、容器界面的悬停提示），
 # 所以配置里只有 client 段，专用服务器加载时一个注入点都不会碰。
 [[mixins]]
-config="aiscaffold.mixins.json"
+config="mcadb.mixins.json"
 
 # A dependency - use the . to indicate dependency for a specific modid. Dependencies are optional.
 [[dependencies.${mod_id}]] #optional

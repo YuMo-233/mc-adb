@@ -22,11 +22,11 @@ function Get-FullPath([string]$p) {
 
 function Get-RegPath {
     if ($script:RegPath) { return $script:RegPath }
-    $baseDir = $env:AISCAFFOLD_HOME
+    $baseDir = $env:MCADB_HOME
     if (-not $baseDir) {
         $ad = $env:APPDATA
         if (-not $ad) { $ad = Join-Path $env:USERPROFILE 'AppData\Roaming' }
-        $baseDir = Join-Path $ad 'aiscaffold'
+        $baseDir = Join-Path $ad 'mcadb'
     }
     $script:RegPath = Join-Path $baseDir 'instances.json'
     return $script:RegPath

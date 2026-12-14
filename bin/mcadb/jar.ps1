@@ -2,7 +2,7 @@
 #  jar.ps1 - jar 跟版（只复制，绝不 rebuild）
 # =====================================================================
 #  launch 起客户端之前把工区 run/mods 里的 jar 对齐到权威 jar
-#  （build/libs/aiscaffold-1.0.0.jar）。规则见 docs/mod-jar-distribution.md。
+#  （build/libs/mcadb-1.0.0.jar）。规则见 docs/mod-jar-distribution.md。
 # =====================================================================
 
 function Find-SyncModJarScript {

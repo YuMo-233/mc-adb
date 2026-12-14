@@ -18,12 +18,12 @@
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 
-$script:Token   = $env:AISCAFFOLD_TOKEN
+$script:Token   = $env:MCADB_TOKEN
 $script:Port    = 0
 $script:OutFile = $null
 $script:RegPath = $null
 # 客户端加载的那份 jar 的名字。run/mods 里是它，权威 jar（build/libs）也叫它。
-$script:ModJarName = 'aiscaffold-1.0.0.jar'
+$script:ModJarName = 'mcadb-1.0.0.jar'
 
 # 自检脚本（bin/mcadb/selftest.ps1）按这份清单核对「每个模块都被 dot-source 进来了」，
 # 顺序即依赖方向（底座 -> 上层）。新增模块必须同时加到这里。

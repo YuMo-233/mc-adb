@@ -1,11 +1,11 @@
 name: visual-shot
 
 # 可复用工作流（reusable workflow）：在无显卡的 ubuntu-latest 上用 Xvfb + Mesa llvmpipe
-# 起一个开发态 MC 客户端，通过 mc-ai-scaffold 的 HTTP 接口摆场景、拍 PNG、出统计数字，
+# 起一个开发态 MC 客户端，通过 mc-adb 的 HTTP 接口摆场景、拍 PNG、出统计数字，
 # 产物统一归档到 ci-visual-out/<scene>/。
 #
 # 调用方（被验仓库）只需要两样东西：
-#   1. 一个薄壳 workflow：uses: YuMo-233/mc-ai-scaffold/.github/workflows/visual-shot.yml@visual-v1
+#   1. 一个薄壳 workflow：uses: YuMo-233/mc-adb/.github/workflows/visual-shot.yml@visual-v1
 #   2. 自己的场景脚本（固定种子/机位/指令序列），路径由 scenario 输入传入
 #
 # 约定：
@@ -126,10 +126,10 @@ jobs:
           mkdir -p "$VB_OUT_DIR" "$VB_SHOT_DIR" "$VB_RUN_DIR/mods"
           printf 't0\t%s\n' "$(date +%s%3N)" >>"$VB_TIMING_FILE"
 
-      - name: 检出工具层（mc-ai-scaffold）
+      - name: 检出工具层（mc-adb）
         uses: actions/checkout@v4
         with:
-          repository: YuMo-233/mc-ai-scaffold
+          repository: YuMo-233/mc-adb
           ref: ${{ inputs.scaffold_ref }}
           path: ci-visual
 
@@ -182,12 +182,12 @@ jobs:
           vb_mark env_end
           vb_mark build_start
 
-      - name: 构建工具层（aiscaffold jar）
+      - name: 构建工具层（mcadb jar）
         run: |
           set -euo pipefail
           (cd ci-visual && ./gradlew jar --console=plain)
           JAR=$(ls ci-visual/build/libs/*.jar | grep -v -e sources -e javadoc | head -1)
-          echo "aiscaffold jar: $JAR ($(stat -c%s "$JAR") B)"
+          echo "mcadb jar: $JAR ($(stat -c%s "$JAR") B)"
           cp "$JAR" "$VB_RUN_DIR/mods/"
 
       - name: 准备脚本（调用方）
