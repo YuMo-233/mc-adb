@@ -2,7 +2,7 @@
 # 通用层：把一台无显卡、无声卡的 Linux 机器变成能跑 Minecraft 客户端的机器。
 #
 # 做的事：假显示器（Xvfb）+ 软件渲染（Mesa llvmpipe）+ 空音频设备（OpenAL null driver）。
-# 不认任何模组名 / 仓库名，整块可搬到 mc-ai-scaffold。
+# 不认任何模组名 / 仓库名，整块可搬到 mc-adb。
 #
 # 为什么不用 xvfb-run：Gradle 守护进程是在**它自己启动时**的环境里 fork 游戏 JVM 的，
 # 不继承调用方的环境变量。xvfb-run 是给单条命令开个临时 DISPLAY，那个 DISPLAY

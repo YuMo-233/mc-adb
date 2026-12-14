@@ -3,7 +3,7 @@
 # =====================================================================
 #  为什么要这么写：
 #   - ./gradlew runClient -Dxxx 只进 Gradle 自己的 JVM，进不了 Minecraft 客户端 JVM；
-#     唯一不依赖 Gradle 的传参方式就是改 run/config/aiscaffold-common.toml 的 [http] port。
+#     唯一不依赖 Gradle 的传参方式就是改 run/config/mcadb-common.toml 的 [http] port。
 #   - launch 的顺序：对齐 jar -> 写端口 -> 起客户端 -> 等 /api/health 就绪 -> 写启动记录。
 #   - stop 只按启动记录里的精确 PID 杀，且复核命令行含 net.minecraft.client.main.Main；
 #     不做任何命令行模糊匹配批量杀进程。
@@ -87,7 +87,7 @@ function Invoke-Launch([string[]]$Arguments) {
     $project = Resolve-ProjectDir $opt.Project
     $runDir = Join-Path $project 'run'
     $recPath = Join-Path $runDir '.mcadb-launch.json'
-    $configPath = Join-Path $runDir 'config\aiscaffold-common.toml'
+    $configPath = Join-Path $runDir 'config\mcadb-common.toml'
     # 配置里配了 token 的话，/api/health 也要带 token，否则永远等不到就绪
     if (-not $script:Token) {
         $cfgToken = Get-ConfigString $configPath 'token'

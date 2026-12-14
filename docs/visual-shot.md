@@ -17,7 +17,7 @@ on:
 
 jobs:
   shot:
-    uses: YuMo-233/mc-ai-scaffold/.github/workflows/visual-shot.yml@visual-v1
+    uses: YuMo-233/mc-adb/.github/workflows/visual-shot.yml@visual-v1
     with:
       scene: worldbox/g168
       scenario: ci/visual/scenario/worldbox/three-cities.sh

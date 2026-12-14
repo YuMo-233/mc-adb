@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# 通用层：mc-ai-scaffold HTTP 客户端 + 分段计时。
+# 通用层：mc-adb HTTP 客户端 + 分段计时。
 #
 # 这一层不含任何项目专属的东西——没有世界种子、没有门禁断言，也不认具体哪个仓库。
 # 所有可变项走环境变量（VB_PORT / VB_BASE / 超时 / VB_OUT_DIR / VB_RUN_DIR / VB_SCENE）。
-# 由 mc-ai-scaffold 的 reusable workflow `visual-shot.yml` 调用。
+# 由 mc-adb 的 reusable workflow `visual-shot.yml` 调用。
 #
 # 用法：在场景脚本里 `. "$VB_LIB_DIR/lib.sh"`（或按相对路径 source），调用者自己负责 set -euo pipefail。
 

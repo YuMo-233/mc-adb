@@ -1,25 +1,29 @@
 ﻿param(
-  # 权威 jar：所有目标都对齐到这一份；省略时用本仓库 build/libs/aiscaffold-1.0.0.jar
+  # 权威 jar：所有目标都对齐到这一份；省略时用本仓库 build/libs/mcadb-1.0.0.jar
   [string]$Jar = "",
-  # 搜索根：在它下面递归找 <任意>/run/mods/aiscaffold-1.0.0.jar；可重复传（-Root A -Root B）
+  # 搜索根：在它下面递归找 <任意>/run/mods/mcadb-1.0.0.jar；可重复传（-Root A -Root B）
   [string[]]$Root = @('C:\Users\Administrator\orca\workspaces', 'D:\app'),
   # 精确目标：只对齐这几个文件（可重复）；文件不存在就新建；给了它就忽略 -Root
   [string[]]$Target = @(),
   # 只打印不写盘
   [switch]$DryRun
 )
-# sync-mod-jar.ps1 -- 把各工区的 run/mods/aiscaffold-1.0.0.jar 对齐到同一份权威 jar。
-# 只认 */run/mods/aiscaffold-1.0.0.jar 这一种路径；build/libs、build/moddev 里的构建产物永远不碰。
+# sync-mod-jar.ps1 -- 把各工区的 run/mods/mcadb-1.0.0.jar 对齐到同一份权威 jar。
+# 只认 */run/mods/mcadb-1.0.0.jar 这一种路径；build/libs、build/moddev 里的构建产物永远不碰。
 # 用法：powershell -NoProfile -ExecutionPolicy Bypass -File bin/sync-mod-jar.ps1 [-Jar <path>] [-Root <dir> ...] [-DryRun]
 # 退出码：0 = 全部一致 / 没有目标；1 = 参数错或权威 jar 不存在；2 = 至少一份覆盖失败。
 $ErrorActionPreference = 'Stop'
 # 中文表格在 chcp 65001 的控制台和管道里都要能读，这行和 mcadb 的做法一致。
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 
-$script:JarName = 'aiscaffold-1.0.0.jar'
-# 唯一判据：路径以 /run/mods/aiscaffold-1.0.0.jar 结尾（先把反斜杠统一成正斜杠、再小写比较）。
+$script:JarName = 'mcadb-1.0.0.jar'
+# 唯一判据：路径以 /run/mods/mcadb-1.0.0.jar 结尾（先把反斜杠统一成正斜杠、再小写比较）。
 # 不用正则字符集：Windows PowerShell 里 [/\] 会报「未终止的 [] 集」，而这里根本不需要正则。
 $script:TargetSuffix = ('/run/mods/' + $script:JarName).ToLowerInvariant()
+# 改名 mc-adb 之前发出去的分发 jar 带旧前缀（见 docs/mod-jar-distribution.md）。老工区 run/mods 里
+# 那份还留着的话，会和 mcadb-1.0.0.jar 一起被 FML 加载：两个模组、两个 HTTP 端口抢同一个号。
+# 所以每覆盖完一份新 jar，就把同目录里旧前缀的 jar 一并删掉。只认这一个前缀，别的模组不碰。
+$script:LegacyJarPattern = 'aiscaffold-*.jar'
 
 function Get-FullPath([string]$p) {
     if ([string]::IsNullOrWhiteSpace($p)) { return $null }
@@ -78,6 +82,17 @@ function Find-TargetJars([string[]]$roots) {
     return @($found)
 }
 
+# 删掉同目录里旧前缀的 jar，返回删掉的文件名。拿不到就返回空（不因为删不掉让同步失败）。
+function Remove-LegacyJars([string]$dir) {
+    $removed = @()
+    if (-not $dir -or -not [IO.Directory]::Exists($dir)) { return @() }
+    $legacy = @(Get-ChildItem -LiteralPath $dir -Filter $script:LegacyJarPattern -File -ErrorAction SilentlyContinue)
+    foreach ($f in $legacy) {
+        try { [IO.File]::Delete($f.FullName); $removed += [string]$f.Name } catch { }
+    }
+    return @($removed)
+}
+
 function Show-Table($rows) {
     $w0 = 4; $w1 = 7; $w2 = 7; $w3 = 6
     foreach ($row in @($rows)) {
@@ -97,7 +112,7 @@ function Show-Table($rows) {
 # ---- 权威 jar ---------------------------------------------------------
 
 if ([string]::IsNullOrWhiteSpace($Jar)) {
-    $Jar = Join-Path (Split-Path -Parent $PSScriptRoot) 'build/libs/aiscaffold-1.0.0.jar'
+    $Jar = Join-Path (Split-Path -Parent $PSScriptRoot) 'build/libs/mcadb-1.0.0.jar'
 }
 $jarPath = Get-FullPath $Jar
 if (-not $jarPath -or -not [IO.File]::Exists($jarPath)) {
@@ -114,7 +129,7 @@ if (-not $newMd5) {
 $mode = 'copy'
 if ($DryRun) { $mode = 'dry-run (no writes)' }
 
-[Console]::Out.WriteLine('aiscaffold jar sync')
+[Console]::Out.WriteLine('mcadb jar sync')
 [Console]::Out.WriteLine('mode    : ' + $mode)
 [Console]::Out.WriteLine('jar     : ' + $jarPath)
 [Console]::Out.WriteLine('jar md5 : ' + $newMd5)
@@ -162,6 +177,7 @@ $copied = 0
 $created = 0
 $same = 0
 $would = 0
+$legacyRemoved = @()
 
 foreach ($t in $targets) {
     $exists = [IO.File]::Exists($t)
@@ -191,6 +207,7 @@ foreach ($t in $targets) {
                 $copied++
             }
             $row.New = [string](Get-Md5Of $t)
+            $legacyRemoved += @(Remove-LegacyJars (Split-Path -Parent $t))
         } catch {
             $row.Result = 'FAILED'
             $failures += ($t + ' : ' + $_.Exception.Message)
@@ -201,6 +218,9 @@ foreach ($t in $targets) {
 
 Show-Table $rows
 [Console]::Out.WriteLine('')
+if ($legacyRemoved.Count -gt 0) {
+    [Console]::Out.WriteLine('legacy  : removed ' + $legacyRemoved.Count + ' old-name jar(s): ' + ($legacyRemoved -join ', '))
+}
 [Console]::Out.WriteLine(('summary: targets=' + $targets.Count + ' copied=' + $copied + ' created=' + $created +
                           ' same=' + $same + ' would=' + $would + ' failed=' + $failures.Count))
 

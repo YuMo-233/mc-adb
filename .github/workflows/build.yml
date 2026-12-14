@@ -49,7 +49,7 @@ jobs:
       - name: 报告 jar 体积
         run: |
           set -e
-          JAR=build/libs/aiscaffold-1.0.0.jar
+          JAR=build/libs/mcadb-1.0.0.jar
           ls -l "$JAR"
           echo "jar_bytes=$(stat -c%s "$JAR")"
           # 用 -Z1（只列条目名）：unzip -l 的表头里也有 ".jar" 字样，会把计数带偏。
@@ -61,8 +61,8 @@ jobs:
       - name: 上传 jar
         uses: actions/upload-artifact@v4
         with:
-          name: aiscaffold-jar
-          path: build/libs/aiscaffold-1.0.0.jar
+          name: mcadb-jar
+          path: build/libs/mcadb-1.0.0.jar
           if-no-files-found: error
           # jar 只是给下游取体积/内容用的中间产物，7 天足够；不要占满 artifact 配额。
           retention-days: 7

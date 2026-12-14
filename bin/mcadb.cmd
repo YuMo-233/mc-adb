@@ -1,6 +1,6 @@
 @echo off
 rem =====================================================================
-rem  mcadb - AI Scaffold command line client (adb style)
+rem  mcadb - mc-adb command line client (adb style)
 rem  Thin cmd.exe entry: the implementation lives in .\mcadb\*.ps1, one
 rem  module per responsibility. Zero build, zero dependency.
 rem  Requires Windows 10+ (curl.exe built in).
