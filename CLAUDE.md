@@ -19,7 +19,7 @@
 
 ## 验证与调试入口
 
-- 构建：`./gradlew build` → `build/libs/aiscaffold-1.0.0.jar`；单测 `./gradlew test`；数据生成 `./gradlew runData`。
+- 构建：`./gradlew build` → `build/libs/mcadb-1.0.0.jar`；单测 `./gradlew test`；数据生成 `./gradlew runData`。
   本地构建依赖本机路径的 JDK（`gradle.properties` 里 `org.gradle.java.home`），CI 上要删掉这一行。
 - 需要起客户端才能验的，先看 `docs/debug_md/` 对应手册；纯静态检查（grep / 读文件 / `git`）不用起客户端。
 - **画面/截图验收一律先走云端**（`gh workflow run visual.yml -f scene=<id>`），别为拍图开本机客户端。
