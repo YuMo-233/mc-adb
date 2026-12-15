@@ -20,13 +20,11 @@ function Invoke-SyncModJar([string]$ProjectDir, [string]$JarArg) {
     # Gradle daemon 抢锁；用户要的是「对齐到我已经有的那份 jar」，不是「重新造一份」。
     $jarPath = Get-FullPath $JarArg
     if (-not $jarPath -or -not [IO.File]::Exists($jarPath)) {
-        Err "mcadb launch: --sync-jar 找不到 jar: $JarArg"
-        exit 1
+        Exit-Contract 1 'JAR_NOT_FOUND' "mcadb launch: --sync-jar 找不到 jar: $JarArg" '给绝对路径最稳；没有 jar 就先 ./gradlew build 出一个，别用 --sync-jar'
     }
     $scriptPath = Find-SyncModJarScript
     if (-not $scriptPath) {
-        Err 'mcadb launch: --sync-jar 需要 bin/sync-mod-jar.ps1（和 mcadb.cmd 放在同一目录）'
-        exit 1
+        Exit-Contract 1 'SYNC_SCRIPT_MISSING' 'mcadb launch: --sync-jar 需要 bin/sync-mod-jar.ps1（和 mcadb.cmd 放在同一目录）' '确认 bin/sync-mod-jar.ps1 还在；被挪走就先恢复它，或干脆不带 --sync-jar'
     }
     $target = Join-Path (Join-Path (Join-Path $ProjectDir 'run') 'mods') $script:ModJarName
     # 必须另起进程跑：sync-mod-jar.ps1 结尾是 exit，直接 & 调用会把 mcadb 自己也 exit 掉。
@@ -37,13 +35,11 @@ function Invoke-SyncModJar([string]$ProjectDir, [string]$JarArg) {
         $out = & powershell.exe @syncArgs 2>&1
         $code = $LASTEXITCODE
     } catch {
-        Err ('mcadb launch: --sync-jar 调用失败: ' + $_.Exception.Message)
-        exit 1
+        Exit-Contract 1 'SYNC_FAILED' ('mcadb launch: --sync-jar 调用失败: ' + $_.Exception.Message) '手动跑一次 bin/sync-mod-jar.ps1 -Jar <jar> -Target <工区>/run/mods/mcadb-1.0.0.jar 看真实报错'
     } finally { $ErrorActionPreference = $prev }
     foreach ($o in @($out)) { if ($null -ne $o) { [Console]::Out.WriteLine([string]$o) } }
     if ($code -ne 0) {
-        Err "mcadb launch: --sync-jar 失败（sync-mod-jar.ps1 退出码 $code），不启动客户端"
-        exit 1
+        Exit-Contract 1 'SYNC_FAILED' "mcadb launch: --sync-jar 失败（sync-mod-jar.ps1 退出码 $code），不启动客户端" '看上面 sync-mod-jar.ps1 的输出定位原因；jar 被占用就先把客户端停掉再试'
     }
 }
 
@@ -90,16 +86,16 @@ function Invoke-JarFreshnessCheck([string]$ProjectDir, [string]$SyncScript) {
     if (-not [IO.File]::Exists($target)) {
         Invoke-SyncModJar $ProjectDir $jarPath
         $nowMd5 = Get-Md5OfFile $target
-        [Console]::Out.WriteLine("auto-sync: 新工区 run/mods 缺 jar，已对齐到 $nowMd5")
+        Write-Note "auto-sync: 新工区 run/mods 缺 jar，已对齐到 $nowMd5"
         return
     }
     $haveMd5 = Get-Md5OfFile $target
     if ($haveMd5 -and $haveMd5 -ne $wantMd5) {
         if ([IO.File]::Exists($target + '.keep')) {
-            [Console]::Out.WriteLine("keep: run/mods/$($script:ModJarName).keep 存在，跳过自动覆盖（删掉它就会自动跟版）")
+            Write-Note "keep: run/mods/$($script:ModJarName).keep 存在，跳过自动覆盖（删掉它就会自动跟版）"
             return
         }
         Invoke-SyncModJar $ProjectDir $jarPath
-        [Console]::Out.WriteLine("auto-sync: 本工区 jar md5=$haveMd5 与权威 jar md5=$wantMd5 不同，已覆盖")
+        Write-Note "auto-sync: 本工区 jar md5=$haveMd5 与权威 jar md5=$wantMd5 不同，已覆盖"
     }
 }

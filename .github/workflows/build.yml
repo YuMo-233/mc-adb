@@ -78,3 +78,8 @@ jobs:
       - name: sync-mod-jar selftest
         run: powershell -NoProfile -ExecutionPolicy Bypass -File bin/sync-mod-jar-selftest.ps1
 
+      # 六条 AI 友好契约的验收：造一条死端口的假实例，用真入口 bin/mcadb.cmd 逐个跑
+      # 子命令，校验 JSON 信封 / 退出码 / error.hint。最后一行是 CLI CONTRACT OK: <n> checks。
+      - name: mcadb CLI contract selftest
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File bin/mcadb/contract-selftest.ps1
+
