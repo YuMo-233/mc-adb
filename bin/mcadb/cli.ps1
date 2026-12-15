@@ -3,9 +3,24 @@
 # =====================================================================
 #  这是唯一知道「命令行长什么样」的模块：全局选项、子命令分流、
 #  每个子命令发哪个 HTTP 请求。main.ps1 只负责把 $args 交进来。
+#
+#  契约（--json）：stdout 只放一个 JSON 对象，人类文字一律走 stderr；
+#  每个错误分支都带 error.hint（下一步该跑什么）；退出码沿用老的
+#  0 成功 / 1 参数错误 / 2 连不上 / 3 服务端 ok:false。
 # =====================================================================
 
+# 连实例的统一入口：先按 -s 精确匹配，再按 --wait-for-device 等就绪。
+# 所有发 HTTP 的子命令都走这里，免得 --wait-for-device 在某个分支上漏掉。
+function Connect-Instance([string]$WantSerial) {
+    $inst = Resolve-Instance $WantSerial
+    $script:Port = $inst.port
+    if ($null -ne $script:WaitForDevice) { Wait-ForDevice $inst ([int]$script:WaitForDevice) }
+    return $inst
+}
+
 function Invoke-McadbMain([string[]]$Arguments) {
+
+    $script:WaitForDevice = $null
 
     # ---------------------------------------------------------- launch/stop 直通
     # 这两个子命令自己解析参数（含 --help），必须在通用参数解析器之前分流，
@@ -15,13 +30,15 @@ function Invoke-McadbMain([string[]]$Arguments) {
         if ($firstArg -eq 'launch' -or $firstArg -eq 'stop') {
             $subArgs = @()
             if ($Arguments.Count -gt 1) { $subArgs = @($Arguments[1..($Arguments.Count - 1)]) }
+            # --json 的解析权在子命令自己手里，但要先在这里认出来：
+            # 失败时才能保证 stdout 也是一个 JSON 对象，而不是一句中文。
+            foreach ($x in $subArgs) { if ([string]$x -eq '--json') { $script:JsonMode = $true } }
             try {
                 if ($firstArg -eq 'launch') { Invoke-Launch $subArgs } else { Invoke-Stop $subArgs }
             } catch {
-                Err "mcadb: $($_.Exception.Message)"
-                exit 2
+                Exit-Contract 2 'LAUNCH_FAILED' "mcadb: $($_.Exception.Message)" '看 <project>/run/mcadb-launch.log 和 mcadb-launch.err.log；参数写错就 mcadb launch --help'
             }
-            exit 1
+            Exit-Contract 1 'UNEXPECTED_EXIT' "mcadb ${firstArg}: 没有按预期收场（既没成功也没报错）" '这是 CLI 内部异常，把命令和输出一起报上来'
         }
     }
 
@@ -40,12 +57,38 @@ function Invoke-McadbMain([string[]]$Arguments) {
         elseif ($a -eq '-o' -or $a -eq '--out') {
             $i++; if ($i -lt $Arguments.Count) { $script:OutFile = [string]$Arguments[$i] }
         } elseif ($a -like '-o=*') { $script:OutFile = $a.Substring(3) }
-        elseif ($a -eq '-h' -or $a -eq '--help' -or $a -eq '-?') { Show-Help; exit 0 }
+        elseif ($a -eq '--json') { $script:JsonMode = $true }
+        elseif ($a -eq '--wait-for-device') {
+            # 只有后面紧跟纯数字才吃掉它，否则用默认 60 秒 ——
+            # 不然 `--wait-for-device status` 会把子命令名当秒数吞掉。
+            $waitSec = 60
+            if (($i + 1) -lt $Arguments.Count) {
+                $nxt = [string]$Arguments[$i + 1]
+                if ($nxt -match '^\d+$') {
+                    $i++
+                    $waitSec = [int]$nxt
+                } elseif ($nxt -like '-*' -or (@('devices','status','functions','call','command','shot','ui','control','launch','stop','version','help') -contains $nxt)) {
+                    # 后面跟的是子命令名或开关，不是秒数，走默认 60 秒。
+                } else {
+                    Exit-Contract 1 'BAD_ARG' "mcadb: --wait-for-device 需要秒数（收到 '$nxt'）" '例子：mcadb status --wait-for-device 30；只写 --wait-for-device 默认 60 秒'
+                }
+            }
+            $script:WaitForDevice = $waitSec
+        } elseif ($a -like '--wait-for-device=*') {
+            $wv = $a.Substring(18)
+            if ($wv -notmatch '^\d+$') {
+                Exit-Contract 1 'BAD_ARG' "mcadb: --wait-for-device 需要秒数（收到 '$wv'）" '例子：mcadb status --wait-for-device 30；只写 --wait-for-device 默认 60 秒'
+            }
+            $script:WaitForDevice = [int]$wv
+        } elseif ($a -eq '-h' -or $a -eq '--help' -or $a -eq '-?') { Show-Help; exit 0 }
         else { $rest += $a }
         $i++
     }
 
-    if ($rest.Count -eq 0) { Show-Help; exit 1 }
+    if ($rest.Count -eq 0) {
+        if (-not $script:JsonMode) { Show-Help }
+        Exit-Contract 1 'NO_COMMAND' 'mcadb: 没有给子命令' '先跑 mcadb help --json 看全部子命令和参数'
+    }
     $cmd = [string]$rest[0]
     $sub = @()
     if ($rest.Count -gt 1) { $sub = @($rest[1..($rest.Count - 1)]) }
@@ -54,6 +97,23 @@ function Invoke-McadbMain([string[]]$Arguments) {
         switch ($cmd) {
             'devices' {
                 $list = @(Get-Instances)
+                if ($script:JsonMode) {
+                    $items = @()
+                    foreach ($e in $list) {
+                        $items += [ordered]@{
+                            id        = [string]$e.id
+                            port      = $e.port
+                            project   = [string]$e.project
+                            side      = [string]$e.side
+                            world     = [string]$e.world
+                            player    = [string]$e.player
+                            startedAt = $e.startedAt
+                            pid       = $e.pid
+                        }
+                    }
+                    Write-JsonOk ([ordered]@{ count = $items.Count; instances = $items })
+                    exit 0
+                }
                 if ($list.Count -eq 0) {
                     [Console]::Out.WriteLine('没有运行中的实例')
                     exit 0
@@ -65,34 +125,67 @@ function Invoke-McadbMain([string[]]$Arguments) {
                 exit 0
             }
             'status' {
-                $inst = Resolve-Instance $serial; $script:Port = $inst.port
+                $inst = Connect-Instance $serial
                 Handle-Response (Invoke-Api 'GET' '/api/state' $null)
             }
             'functions' {
-                $inst = Resolve-Instance $serial; $script:Port = $inst.port
+                $inst = Connect-Instance $serial
                 Handle-Response (Invoke-Api 'GET' '/api/functions' $null)
             }
             'ui' {
-                $inst = Resolve-Instance $serial; $script:Port = $inst.port
+                $inst = Connect-Instance $serial
                 Handle-Response (Invoke-Api 'GET' '/api/screen/ui' $null)
             }
             'call' {
-                if ($sub.Count -eq 0) { Err 'mcadb call: 缺少函数名'; exit 1 }
-                $fn = [string]$sub[0]
+                # --body-file：长参数体从文件读，绕开命令行长度限制和引号转义；
+                # 仍然不读 stdin（AI 不该被卡在等输入上）。
+                $bodyFile = $null
+                $tokens = @()
+                $j = 0
+                while ($j -lt $sub.Count) {
+                    $t = [string]$sub[$j]
+                    if ($t -eq '--body-file') {
+                        $j++
+                        if ($j -ge $sub.Count) {
+                            Exit-Contract 1 'BAD_ARG' 'mcadb call: --body-file 缺少路径' '例子：mcadb call echo --body-file args.json'
+                        }
+                        $bodyFile = [string]$sub[$j]
+                    } elseif ($t -like '--body-file=*') { $bodyFile = $t.Substring(12) }
+                    else { $tokens += $t }
+                    $j++
+                }
+                if ($tokens.Count -eq 0) {
+                    Exit-Contract 1 'BAD_ARG' 'mcadb call: 缺少函数名' '例子：mcadb call echo msg=hi；不知道函数名就 mcadb functions --json'
+                }
+                $fn = [string]$tokens[0]
                 $body = $null
-                if ($sub.Count -gt 1) {
-                    $argTokens = @($sub[1..($sub.Count - 1)])
+                if ($bodyFile) {
+                    if (-not [IO.File]::Exists($bodyFile)) {
+                        Exit-Contract 1 'BAD_ARG' "mcadb call: --body-file 找不到文件: $bodyFile" '路径写绝对路径最稳；文件里要放合法 JSON 对象'
+                    }
+                    $raw = [IO.File]::ReadAllText($bodyFile)
+                    try { $argsObj = $raw | ConvertFrom-Json }
+                    catch {
+                        Exit-Contract 1 'BAD_ARG' "mcadb call: --body-file 不是合法 JSON: $bodyFile" '用 jq . <文件> 检查一下；要传对象，比如 {"msg":"hi"}'
+                    }
+                    $body = @{ name = $fn; args = $argsObj } | ConvertTo-Json -Compress -Depth 30
+                } elseif ($tokens.Count -gt 1) {
+                    $argTokens = @($tokens[1..($tokens.Count - 1)])
                     $first = ([string]$argTokens[0]).TrimStart()
                     if ($first.StartsWith('{')) {
                         $argStr = $argTokens -join ' '
                         try { $argsObj = $argStr | ConvertFrom-Json }
-                        catch { Err "mcadb call: JSON 参数解析失败: $argStr"; exit 1 }
+                        catch {
+                            Exit-Contract 1 'BAD_ARG' "mcadb call: JSON 参数解析失败: $argStr" '要么整段是合法 JSON，要么改用 key=value；长参数用 --body-file'
+                        }
                         $body = @{ name = $fn; args = $argsObj } | ConvertTo-Json -Compress -Depth 30
                     } else {
                         $argsObj = @{}
                         foreach ($pair in $argTokens) {
                             $idx = ([string]$pair).IndexOf('=')
-                            if ($idx -lt 0) { Err "mcadb call: 参数格式错误（需 key=value 或 JSON）: $pair"; exit 1 }
+                            if ($idx -lt 0) {
+                                Exit-Contract 1 'BAD_ARG' "mcadb call: 参数格式错误（需 key=value 或 JSON）: $pair" '例子：mcadb call echo msg=hi；值本身带等号就改用 --body-file'
+                            }
                             $k = ([string]$pair).Substring(0, $idx)
                             $v = ([string]$pair).Substring($idx + 1)
                             try { $argsObj[$k] = ($v | ConvertFrom-Json -ErrorAction Stop) } catch { $argsObj[$k] = $v }
@@ -102,33 +195,36 @@ function Invoke-McadbMain([string[]]$Arguments) {
                 } else {
                     $body = '{"name":' + ($fn | ConvertTo-Json -Compress) + '}'
                 }
-                $inst = Resolve-Instance $serial; $script:Port = $inst.port
+                $inst = Connect-Instance $serial
                 Handle-Response (Invoke-Api 'POST' '/api/call' $body)
             }
             'command' {
-                if ($sub.Count -eq 0) { Err 'mcadb command: 缺少指令文本'; exit 1 }
+                if ($sub.Count -eq 0) {
+                    Exit-Contract 1 'BAD_ARG' 'mcadb command: 缺少指令文本' '例子：mcadb command "list"；不确定能发什么就先 mcadb help --json'
+                }
                 $text = $sub -join ' '
-                if ([string]::IsNullOrWhiteSpace($text)) { Err 'mcadb command: 指令文本为空'; exit 1 }
+                if ([string]::IsNullOrWhiteSpace($text)) {
+                    Exit-Contract 1 'BAD_ARG' 'mcadb command: 指令文本为空' '例子：mcadb command "list"'
+                }
                 $body = '{"command":' + ($text | ConvertTo-Json -Compress) + '}'
-                $inst = Resolve-Instance $serial; $script:Port = $inst.port
+                $inst = Connect-Instance $serial
                 Handle-Response (Invoke-Api 'POST' '/api/clientcommand' $body)
             }
             'control' {
-                $inst = Resolve-Instance $serial; $script:Port = $inst.port
+                $inst = Connect-Instance $serial
                 if ($sub.Count -eq 0) {
                     Handle-Response (Invoke-Api 'GET' '/api/control' $null)
                 } else {
                     $state = [string]$sub[0]
                     if ($state -notin @('ai', 'human')) {
-                        Err "mcadb control: 状态只能是 ai 或 human（收到 '$state'）"
-                        exit 1
+                        Exit-Contract 1 'BAD_ARG' "mcadb control: 状态只能是 ai 或 human（收到 '$state'）" '例子：mcadb control ai；不带参数就是查当前状态'
                     }
                     $body = '{"state":"' + $state + '"}'
                     Handle-Response (Invoke-Api 'POST' '/api/control' $body)
                 }
             }
             'shot' {
-                $inst = Resolve-Instance $serial; $script:Port = $inst.port
+                $inst = Connect-Instance $serial
                 $url = "http://127.0.0.1:$($script:Port)/api/screen/shot"
                 $tmp = [IO.Path]::GetTempFileName()
                 try {
@@ -138,11 +234,23 @@ function Invoke-McadbMain([string[]]$Arguments) {
                         & curl.exe -s -S --max-time 30 -o $tmp $url 2>$null
                         $code = $LASTEXITCODE
                     } finally { $ErrorActionPreference = $prev }
-                    if ($code -ne 0) { Err "mcadb: 连不上 $url (curl 退出码 $code)"; exit 2 }
+                    if ($code -ne 0) {
+                        Exit-Contract 2 'CANNOT_CONNECT' "mcadb: 连不上 $url (curl 退出码 $code)" '先跑 mcadb devices 确认实例在跑、端口对不对；没起就 mcadb launch --project .'
+                    }
                     $bytes = [IO.File]::ReadAllBytes($tmp)
                 } finally { Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue }
                 if ($bytes.Length -lt 8 -or $bytes[0] -ne 0x89 -or $bytes[1] -ne 0x50 -or $bytes[2] -ne 0x4E -or $bytes[3] -ne 0x47) {
                     Handle-Response ([Text.Encoding]::UTF8.GetString($bytes))
+                }
+                if ($script:JsonMode) {
+                    # --json 时 stdout 只能有 JSON，图片必须落盘，路径放 data.path。
+                    $path = $script:OutFile
+                    if (-not $path) {
+                        $path = Join-Path ([IO.Path]::GetTempPath()) ("mcadb-shot-" + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff') + '.png')
+                    }
+                    [IO.File]::WriteAllBytes($path, $bytes)
+                    Write-JsonOk ([ordered]@{ path = [IO.Path]::GetFullPath($path); bytes = $bytes.Length })
+                    exit 0
                 }
                 if ($script:OutFile) {
                     [IO.File]::WriteAllBytes($script:OutFile, $bytes)
@@ -154,14 +262,56 @@ function Invoke-McadbMain([string[]]$Arguments) {
                 }
                 exit 0
             }
+            'version' {
+                # mod 版本只能问运行时：读注册表里那条实例的 /api/health。
+                # 没实例 / 端点不给 version 就是 null，但命令本身仍然成功（退出码 0）。
+                $cli = Get-CliVersion
+                $api = Get-ApiVersion
+                $mod = $null
+                $note = 'mod: null（没有运行中的实例，取不到版本）'
+                $inst = $null
+                $reg = @(Get-Instances)
+                if ($serial) {
+                    $inst = Resolve-Instance $serial
+                } elseif ($reg.Count -eq 1) {
+                    $inst = $reg[0]
+                }
+                if ($null -ne $inst) {
+                    $v = Get-ModVersion $inst
+                    if ($v) {
+                        $mod = $v
+                        $note = "mod: 从实例 $($inst.id) 的 /api/health 读到（端口 $($inst.port)）"
+                    } else {
+                        $note = "mod: null（实例 $($inst.id) 的 /api/health 没给出 version）"
+                    }
+                } elseif ($reg.Count -gt 1) {
+                    $note = 'mod: null（有多个实例，不确定问哪个；用 -s <id> 指定）'
+                }
+                if ($script:JsonMode) {
+                    Write-Note $note
+                    Write-JsonOk ([ordered]@{ cli = $cli; mod = $mod; api = $api })
+                    exit 0
+                }
+                [Console]::Out.WriteLine("cli: $cli")
+                [Console]::Out.WriteLine("mod: " + $(if ($null -eq $mod) { 'null' } else { $mod }))
+                [Console]::Out.WriteLine("api: $api")
+                [Console]::Out.WriteLine($note)
+                exit 0
+            }
+            'help' {
+                if (-not $script:JsonMode) { Show-Help; exit 0 }
+                Write-JsonOk ([ordered]@{
+                        commands = Get-CommandSchema
+                        global   = Get-GlobalSchema
+                    })
+                exit 0
+            }
             default {
-                Err "未知子命令: $cmd"
-                Show-Help
-                exit 1
+                if (-not $script:JsonMode) { Show-Help }
+                Exit-Contract 1 'UNKNOWN_COMMAND' "未知子命令: $cmd" '先跑 mcadb help --json 看全部子命令（devices/status/functions/call/command/shot/ui/control/version/help）'
             }
         }
     } catch {
-        Err "mcadb: $($_.Exception.Message)"
-        exit 2
+        Exit-Contract 2 'UNEXPECTED' "mcadb: $($_.Exception.Message)" '参数写法先看 mcadb help --json；连不上就先跑 mcadb devices，没起就 mcadb launch --project .'
     }
 }

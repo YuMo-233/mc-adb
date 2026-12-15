@@ -9,8 +9,7 @@
 function ConvertTo-PortNumber([string]$s, [string]$who) {
     $n = 0
     if (-not [int]::TryParse($s, [ref]$n) -or $n -lt 1 -or $n -gt 65535) {
-        Err "${who}: 端口必须是 1-65535 的整数（收到 '$s'）"
-        exit 1
+        Exit-Contract 1 'BAD_ARG' "${who}: 端口必须是 1-65535 的整数（收到 '$s'）" '例子：--port 25599；不写就用配置里的端口'
     }
     return $n
 }
@@ -18,8 +17,8 @@ function ConvertTo-PortNumber([string]$s, [string]$who) {
 function Resolve-ProjectDir([string]$Given) {
     if (-not [string]::IsNullOrWhiteSpace($Given)) {
         $p = Get-FullPath $Given
-        if (-not $p) { Err "mcadb: 无效的 --project 路径: $Given"; exit 1 }
-        if (-not (Test-Path -LiteralPath $p)) { Err "mcadb: 目录不存在: $p"; exit 1 }
+        if (-not $p) { Exit-Contract 1 'BAD_ARG' "mcadb: 无效的 --project 路径: $Given" '给绝对路径最稳，比如 --project D:\work\my-mod' }
+        if (-not (Test-Path -LiteralPath $p)) { Exit-Contract 1 'BAD_ARG' "mcadb: 目录不存在: $p" '路径拼错了？用 --project 指到项目根（有 gradlew.bat 的那层）' }
         return $p
     }
     $start = (Get-Location).Path
@@ -31,8 +30,7 @@ function Resolve-ProjectDir([string]$Given) {
         if (-not $parent -or $parent -eq $cur) { break }
         $cur = $parent
     }
-    Err "not a gradle project: $start"
-    exit 1
+    Exit-Contract 1 'NOT_GRADLE_PROJECT' "not a gradle project: $start" 'cd 到项目根（同时有 gradlew.bat 和 build.gradle 的那层）再跑，或用 --project 指过去'
 }
 
 # ---- 配置文件读写（只碰 [http] 段的那几行） --------------------------
@@ -193,7 +191,7 @@ function Set-OptionsOnboard([string]$RunDir) {
         $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
         if (-not (Test-Path -LiteralPath $optionsPath)) {
             [IO.File]::WriteAllText($optionsPath, $onboardLine + "`r`n", $utf8NoBom)
-            Write-Host ('options.txt: 新建 ' + $optionsPath + '，写入 ' + $onboardLine)
+            Write-Note ('options.txt: 新建 ' + $optionsPath + '，写入 ' + $onboardLine)
         } else {
             $lines = @([IO.File]::ReadAllLines($optionsPath))
             $idx = -1
@@ -203,12 +201,12 @@ function Set-OptionsOnboard([string]$RunDir) {
             if ($idx -lt 0) {
                 $sep = if ($lines.Count -gt 0) { "`r`n" } else { '' }
                 [IO.File]::AppendAllText($optionsPath, $sep + $onboardLine + "`r`n", $utf8NoBom)
-                Write-Host ('options.txt: 补写 ' + $onboardLine)
+                Write-Note ('options.txt: 补写 ' + $onboardLine)
             } elseif ($lines[$idx].Trim() -ne $onboardLine) {
                 $lines[$idx] = $onboardLine
                 $sw = New-Object System.IO.StreamWriter($optionsPath, $false, $utf8NoBom)
                 try { $sw.Write([string]::Join("`r`n", $lines) + "`r`n") } finally { $sw.Close() }
-                Write-Host ('options.txt: 修正 ' + $onboardLine)
+                Write-Note ('options.txt: 修正 ' + $onboardLine)
             }
         }
     } catch {

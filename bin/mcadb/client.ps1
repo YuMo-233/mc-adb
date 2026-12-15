@@ -71,15 +71,16 @@ function Invoke-Launch([string[]]$Arguments) {
     while ($k -lt $Arguments.Count) {
         $a = [string]$Arguments[$k]
         if ($a -eq '-h' -or $a -eq '--help' -or $a -eq '-?') { Show-LaunchHelp; exit 0 }
-        elseif ($a -eq '--project') { $k++; if ($k -ge $Arguments.Count) { Err 'mcadb launch: --project 缺少参数'; exit 1 }; $opt.Project = [string]$Arguments[$k] }
+        elseif ($a -eq '--json') { $script:JsonMode = $true }
+        elseif ($a -eq '--project') { $k++; if ($k -ge $Arguments.Count) { Exit-Contract 1 'BAD_ARG' 'mcadb launch: --project 缺少参数' '例子：mcadb launch --project .（不给就在当前目录往上找 gradlew.bat + build.gradle）' }; $opt.Project = [string]$Arguments[$k] }
         elseif ($a -like '--project=*') { $opt.Project = $a.Substring(10) }
-        elseif ($a -eq '--port') { $k++; if ($k -ge $Arguments.Count) { Err 'mcadb launch: --port 缺少参数'; exit 1 }; $opt.Port = ConvertTo-PortNumber $Arguments[$k] 'mcadb launch' }
+        elseif ($a -eq '--port') { $k++; if ($k -ge $Arguments.Count) { Exit-Contract 1 'BAD_ARG' 'mcadb launch: --port 缺少参数' '例子：--port 25599；不写就用 run/config 里的 [http] port，再没有就 25599' }; $opt.Port = ConvertTo-PortNumber $Arguments[$k] 'mcadb launch' }
         elseif ($a -like '--port=*') { $opt.Port = ConvertTo-PortNumber $a.Substring(7) 'mcadb launch' }
-        elseif ($a -eq '--timeout') { $k++; if ($k -ge $Arguments.Count) { Err 'mcadb launch: --timeout 缺少参数'; exit 1 }; $opt.Timeout = [int]$Arguments[$k] }
+        elseif ($a -eq '--timeout') { $k++; if ($k -ge $Arguments.Count) { Exit-Contract 1 'BAD_ARG' 'mcadb launch: --timeout 缺少参数' '例子：--timeout 900（等客户端就绪的秒数，默认 900）' }; $opt.Timeout = [int]$Arguments[$k] }
         elseif ($a -like '--timeout=*') { $opt.Timeout = [int]$a.Substring(10) }
-        elseif ($a -eq '--sync-jar') { $k++; if ($k -ge $Arguments.Count) { Err 'mcadb launch: --sync-jar 缺少参数'; exit 1 }; $opt.SyncJar = [string]$Arguments[$k] }
+        elseif ($a -eq '--sync-jar') { $k++; if ($k -ge $Arguments.Count) { Exit-Contract 1 'BAD_ARG' 'mcadb launch: --sync-jar 缺少参数' '例子：--sync-jar build/libs/mcadb-1.0.0.jar' }; $opt.SyncJar = [string]$Arguments[$k] }
         elseif ($a -like '--sync-jar=*') { $opt.SyncJar = $a.Substring(11) }
-        else { Err "mcadb launch: 未知参数: $a"; exit 1 }
+        else { Exit-Contract 1 'BAD_ARG' "mcadb launch: 未知参数: $a" '只认 --project/--port/--timeout/--sync-jar/--json/--help，看 mcadb launch --help' }
         $k++
     }
     if ($opt.Timeout -lt 0) { $opt.Timeout = 0 }
@@ -102,7 +103,11 @@ function Invoke-Launch([string[]]$Arguments) {
             if ($opt.Port -gt 0 -and $opt.Port -ne $rPort) {
                 Err "ignoring --port $($opt.Port): an instance is already running on $rPort"
             }
-            Out-Json ([ordered]@{ ok = $true; already = $true; serial = [string]$rec.serial; port = $rPort; pid = $rPid })
+            if ($script:JsonMode) {
+                Write-JsonOk ([ordered]@{ already = $true; serial = [string]$rec.serial; port = $rPort; pid = $rPid })
+            } else {
+                Out-Json ([ordered]@{ ok = $true; already = $true; serial = [string]$rec.serial; port = $rPort; pid = $rPid })
+            }
             exit 0
         }
     }
@@ -139,7 +144,7 @@ function Invoke-Launch([string[]]$Arguments) {
     # ---- 5) 起客户端（后台）
     if (-not [IO.Directory]::Exists($runDir)) { [IO.Directory]::CreateDirectory($runDir) | Out-Null }
     $gradlew = Join-Path $project 'gradlew.bat'
-    if (-not (Test-Path -LiteralPath $gradlew)) { Err "mcadb launch: 找不到 $gradlew"; exit 1 }
+    if (-not (Test-Path -LiteralPath $gradlew)) { Exit-Contract 1 'BAD_ARG' "mcadb launch: 找不到 $gradlew" '在项目根目录跑，或用 --project 指到有 gradlew.bat 的目录' }
     $logPath = Join-Path $runDir 'mcadb-launch.log'
     $errLogPath = Join-Path $runDir 'mcadb-launch.err.log'
     # 用 ShellExecute 起 cmd /c，让客户端进程完全不继承本进程的 stdout/stderr 句柄。
@@ -163,8 +168,7 @@ function Invoke-Launch([string[]]$Arguments) {
         Start-Sleep -Seconds 3
     }
     if (-not $ready) {
-        Err "client did not become ready in ${readyTimeout}s, see run/mcadb-launch.log"
-        exit 5
+        Exit-Contract 5 'DEVICE_NOT_READY' "client did not become ready in ${readyTimeout}s, see run/mcadb-launch.log" '看 <project>/run/mcadb-launch.err.log 里的报错；端口被占就换 --port；token 不一致就清 run/config/mcadb-common.toml 的 token'
     }
 
     # ---- 7) 从注册表找这条实例，写启动记录
@@ -176,8 +180,7 @@ function Invoke-Launch([string[]]$Arguments) {
         Start-Sleep -Seconds 1
     }
     if (-not $hit) {
-        Err "client is healthy on port $port but did not register in instances.json"
-        exit 5
+        Exit-Contract 5 'DEVICE_NOT_REGISTERED' "client is healthy on port $port but did not register in instances.json" '看 <project>/run/mcadb-launch.err.log；注册表在 %APPDATA%\mcadb\instances.json（或 $env:MCADB_HOME）'
     }
     $clientPid = 0
     [void][int]::TryParse([string]$hit.pid, [ref]$clientPid)
@@ -190,7 +193,11 @@ function Invoke-Launch([string[]]$Arguments) {
         startedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     }
     Write-LaunchRecord $recPath $record
-    Out-Json ([ordered]@{ ok = $true; already = $false; serial = [string]$hit.id; port = $port; pid = $clientPid })
+    if ($script:JsonMode) {
+        Write-JsonOk ([ordered]@{ already = $false; serial = [string]$hit.id; port = $port; pid = $clientPid })
+    } else {
+        Out-Json ([ordered]@{ ok = $true; already = $false; serial = [string]$hit.id; port = $port; pid = $clientPid })
+    }
     exit 0
 }
 
@@ -202,23 +209,23 @@ function Invoke-Stop([string[]]$Arguments) {
     while ($k -lt $Arguments.Count) {
         $a = [string]$Arguments[$k]
         if ($a -eq '-h' -or $a -eq '--help' -or $a -eq '-?') { Show-StopHelp; exit 0 }
-        elseif ($a -eq '--project') { $k++; if ($k -ge $Arguments.Count) { Err 'mcadb stop: --project 缺少参数'; exit 1 }; $opt.Project = [string]$Arguments[$k] }
+        elseif ($a -eq '--json') { $script:JsonMode = $true }
+        elseif ($a -eq '--project') { $k++; if ($k -ge $Arguments.Count) { Exit-Contract 1 'BAD_ARG' 'mcadb stop: --project 缺少参数' '例子：mcadb stop --project .' }; $opt.Project = [string]$Arguments[$k] }
         elseif ($a -like '--project=*') { $opt.Project = $a.Substring(10) }
-        elseif ($a -eq '--port') { $k++; if ($k -ge $Arguments.Count) { Err 'mcadb stop: --port 缺少参数'; exit 1 }; $opt.Port = ConvertTo-PortNumber $Arguments[$k] 'mcadb stop' }
+        elseif ($a -eq '--port') { $k++; if ($k -ge $Arguments.Count) { Exit-Contract 1 'BAD_ARG' 'mcadb stop: --port 缺少参数' '例子：--port 25599（要和启动记录里的端口一致）' }; $opt.Port = ConvertTo-PortNumber $Arguments[$k] 'mcadb stop' }
         elseif ($a -like '--port=*') { $opt.Port = ConvertTo-PortNumber $a.Substring(7) 'mcadb stop' }
-        else { Err "mcadb stop: 未知参数: $a"; exit 1 }
+        else { Exit-Contract 1 'BAD_ARG' "mcadb stop: 未知参数: $a" '只认 --project/--port/--json/--help，看 mcadb stop --help' }
         $k++
     }
 
     $project = Resolve-ProjectDir $opt.Project
     $recPath = Join-Path (Join-Path $project 'run') '.mcadb-launch.json'
     $rec = Read-LaunchRecord $recPath
-    if ($null -eq $rec) { Err "no launch record for $project"; exit 1 }
+    if ($null -eq $rec) { Exit-Contract 1 'NO_LAUNCH_RECORD' "no launch record for $project" '这个项目没被 mcadb launch 起过；要停别的东西就自己按进程关，或先 mcadb devices 看实例' }
     $rPid = 0; [void][int]::TryParse([string]$rec.pid, [ref]$rPid)
     $rPort = 0; [void][int]::TryParse([string]$rec.port, [ref]$rPort)
     if ($opt.Port -gt 0 -and $rPort -gt 0 -and $opt.Port -ne $rPort) {
-        Err "no launch record for $project (port $($opt.Port))"
-        exit 1
+        Exit-Contract 1 'NO_LAUNCH_RECORD' "no launch record for $project (port $($opt.Port))" '启动记录里的端口和你给的不一致，去掉 --port 再跑一次'
     }
     $alive = ($rPid -gt 0 -and (Test-ProcessAlive $rPid))
     $isClient = $false
@@ -229,17 +236,18 @@ function Invoke-Stop([string[]]$Arguments) {
     if (-not ($alive -and $isClient)) {
         # 进程已死 / PID 被复用：只清记录，绝不杀任何进程
         Remove-Item -LiteralPath $recPath -Force -ErrorAction SilentlyContinue
-        [Console]::Out.WriteLine('stale launch record removed')
+        if ($script:JsonMode) { Write-JsonOk ([ordered]@{ stale = $true; stopped = $null }) }
+        else { [Console]::Out.WriteLine('stale launch record removed') }
         exit 0
     }
     Stop-Process -Id $rPid -Force -ErrorAction Stop
     $deadline = [datetime]::UtcNow.AddSeconds(10)
     while ((Test-ProcessAlive $rPid) -and [datetime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
     if (Test-ProcessAlive $rPid) {
-        Err "client $rPid did not exit within 10s"
-        exit 1
+        Exit-Contract 1 'STOP_TIMEOUT' "client $rPid did not exit within 10s" '任务管理器里看一下这个 java 进程；还活着就手动结束，再 mcadb devices 确认'
     }
     Remove-Item -LiteralPath $recPath -Force -ErrorAction SilentlyContinue
-    Out-Json ([ordered]@{ ok = $true; stopped = $rPid })
+    if ($script:JsonMode) { Write-JsonOk ([ordered]@{ stopped = $rPid }) }
+    else { Out-Json ([ordered]@{ ok = $true; stopped = $rPid }) }
     exit 0
 }
