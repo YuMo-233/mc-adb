@@ -4,9 +4,9 @@
 #  Usage:   powershell -NoProfile -ExecutionPolicy Bypass -File bin/mcadb/selftest.ps1
 #  Exit 0 = 全部通过；1 = 有断言失败（打印 expect vs actual）。
 #
-#  它盯四件事，改完一处代码跑一遍就知道有没有漏：
-#    1) 目录里每个模块都在 main.ps1 的 $script:McadbModules 清单里（新增模块忘了登记会红）；
-#       清单里每一项也都在磁盘上（删了模块忘了删清单会红）。
+#  #    1) 运行时模块清单只有一个真相源：每个运行时模块首行写 `#@mcadb-module order=<n>`，
+#       main.ps1 扫目录按 order 排序 dot-source；没标记的只能是入口 main.ps1 或测试辅助（*test*.ps1）。
+#       新增运行时模块忘了写标记（或两个模块 order 撞了）会红；测试辅助文件不用登记。
 #    2) 所有模块能被 dot-source 进来，且每个函数都真的定义好了（另起进程验，模块里
 #       顶层如果混进了可执行代码/exit，这里直接炸）。
 #    3) 拆分前的函数清单一个都不少（搬完家没把函数弄丢）。
@@ -63,33 +63,41 @@ if ([IO.File]::Exists($mainPath)) {
     $mainText = [IO.File]::ReadAllText($mainPath, [Text.Encoding]::UTF8)
 }
 
-# 从 main.ps1 的 $script:McadbModules = @( 'a.ps1' 'b.ps1' ) 里把模块名抠出来。
-$registered = @()
-$blk = [regex]::Match($mainText, '\$script:McadbModules\s*=\s*@\((?<body>[\s\S]*?)\r?\n\)')
-if ($blk.Success) {
-    foreach ($m in [regex]::Matches($blk.Groups['body'].Value, "'([A-Za-z0-9_.-]+\.ps1)'")) {
-        $registered += $m.Groups[1].Value
-    }
-}
-Check 'main.ps1 registers at least 2 modules' ($registered.Count -ge 2) ('>=2, got ' + $registered.Count)
-
-$onDisk = @()
+# 运行时模块的唯一真相源 = 每个文件首行的 `#@mcadb-module order=<n>` 标记
+# （和 main.ps1 的加载规则一致）。这里不比对任何中央清单：没有标记的 .ps1
+# 就不是运行时模块，新增测试辅助脚本只要带 test 命名就不会让自检变红。
+$declared = @()
 foreach ($f in [IO.Directory]::GetFiles($script:Dir, '*.ps1')) {
     $leaf = [IO.Path]::GetFileName($f)
-    # main.ps1 是入口、selftest.ps1 是本脚本，都不进清单
-    if ($leaf -eq 'main.ps1' -or $leaf -eq 'selftest.ps1') { continue }
-    $onDisk += $leaf
+    $head = ''
+    $rd = New-Object IO.StreamReader($f, [Text.Encoding]::UTF8)
+    try { $head = $rd.ReadLine() } finally { $rd.Dispose() }
+    if ($head -match '^#@mcadb-module\s+order=(\d+)') {
+        $declared += [pscustomobject]@{ Name = $leaf; Order = [int]$Matches[1] }
+    }
 }
-$onDisk = @($onDisk | Sort-Object)
-$registered = @($registered)
+$declared = @($declared | Sort-Object Order)
+$registered = @($declared | ForEach-Object { $_.Name })
 
-foreach ($leaf in $onDisk) {
-    Check ("module " + $leaf + " is registered in main.ps1") ($registered -contains $leaf) 'listed in $script:McadbModules'
+Check 'at least 2 modules declare a #@mcadb-module order marker' ($declared.Count -ge 2) ('>=2, got ' + $declared.Count)
+Check 'module order values are unique (no two modules load at the same position)' (($declared | ForEach-Object { $_.Order } | Sort-Object -Unique).Count -eq $declared.Count) 'all order values distinct'
+foreach ($d in $declared) {
+    Check ("module " + $d.Name + " exists on disk (declared order " + $d.Order + ")") ([IO.File]::Exists((Join-Path $script:Dir $d.Name))) 'file present'
 }
-foreach ($leaf in $registered) {
-    Check ("registered module " + $leaf + " exists on disk") ([IO.File]::Exists((Join-Path $script:Dir $leaf))) 'file present'
+
+# 没打标记的 .ps1 只能是入口 main.ps1 或测试辅助（文件名带 test）：
+# 它们不会被 main.ps1 加载，也不需要登记进任何清单。
+foreach ($f in [IO.Directory]::GetFiles($script:Dir, '*.ps1')) {
+    $leaf = [IO.Path]::GetFileName($f)
+    if ($registered -contains $leaf) { continue }
+    $isEntry = ($leaf -eq 'main.ps1')
+    $isTest = ($leaf -match '(?i)test')
+    Check ("unmarked " + $leaf + " is the entry point or a *test* helper") ($isEntry -or $isTest) 'main.ps1 or *test*.ps1'
 }
-Check 'no duplicate entries in the module list' (($registered | Sort-Object -Unique).Count -eq $registered.Count) 'all unique'
+
+# main.ps1 里不能又冒出一份字面量模块清单（那就是第二个真相源）。
+Check 'main.ps1 does not hardcode a module name list' (-not ($mainText -match "(?m)^\s*'[A-Za-z0-9_.-]+\.ps1'\s*(#|$)")) 'no literal .ps1 list in main.ps1'
+Check 'main.ps1 discovers modules from #@mcadb-module markers' ($mainText -match '#@mcadb-module') 'marker-based discovery'
 End-Test
 
 # ---- 2) 每个模块的函数清单（静态解析）+ 3) 拆分前的函数一个都不少 ---------
@@ -223,6 +231,30 @@ if ([IO.File]::Exists($script:Entry)) {
     $entryLines = @([IO.File]::ReadAllLines($script:Entry)).Count
     Check ('bin/mcadb.cmd is under 60 lines (actual ' + $entryLines + ')') ($entryLines -lt 60) '< 60'
 }
+End-Test
+
+# ---- 5) 子命令清单：schema（唯一来源）vs cli 分发 -----------------------
+
+Begin-Test 'M5 command catalog (schema <-> cli dispatch)'
+$schemaText = [IO.File]::ReadAllText((Join-Path $script:Dir 'schema.ps1'), [Text.Encoding]::UTF8)
+$cliText = [IO.File]::ReadAllText((Join-Path $script:Dir 'cli.ps1'), [Text.Encoding]::UTF8)
+$helpText = [IO.File]::ReadAllText((Join-Path $script:Dir 'help.ps1'), [Text.Encoding]::UTF8)
+
+$schemaNames = @([regex]::Matches($schemaText, "(?m)^\s*name\s*=\s*'([a-z]+)'") | ForEach-Object { $_.Groups[1].Value })
+$switchNames = @([regex]::Matches($cliText, "(?m)^\s{12}'([a-z]+)'\s*\{\s*$") | ForEach-Object { $_.Groups[1].Value })
+$passthroughNames = @([regex]::Matches($cliText, "[$]cmd\s+-eq\s+'([a-z]+)'") | ForEach-Object { $_.Groups[1].Value })
+$cliNames = @(@($switchNames) + @($passthroughNames) | Sort-Object -Unique)
+
+Check 'schema.ps1 declares at least 8 subcommands' ($schemaNames.Count -ge 8) ('>=8, got ' + $schemaNames.Count)
+Check 'cli.ps1 dispatches at least 8 subcommands' ($cliNames.Count -ge 8) ('>=8, got ' + $cliNames.Count)
+foreach ($n in $schemaNames) {
+    Check ('schema subcommand ' + $n + ' is dispatched by cli.ps1') ($cliNames -contains $n) 'switch case or launch/stop passthrough'
+}
+foreach ($n in $cliNames) {
+    Check ('cli dispatch ' + $n + ' is declared in schema.ps1') ($schemaNames -contains $n) 'schema entry with usage'
+}
+Check 'schema subcommands are unique' ((@($schemaNames | Sort-Object -Unique)).Count -eq $schemaNames.Count) 'no duplicates'
+Check 'help.ps1 renders usage from schema (no hand-copied usage lines)' ((-not ($helpText -match "(?m)^\s*'  mcadb")) -and ($helpText -match 'Get-CommandSchema')) 'Get-CommandSchema, no literal usage rows'
 End-Test
 
 # ---- summary -----------------------------------------------------------

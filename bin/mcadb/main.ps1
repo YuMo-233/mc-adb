@@ -25,18 +25,21 @@ $script:RegPath = $null
 # 客户端加载的那份 jar 的名字。run/mods 里是它，权威 jar（build/libs）也叫它。
 $script:ModJarName = 'mcadb-1.0.0.jar'
 
-# 自检脚本（bin/mcadb/selftest.ps1）按这份清单核对「每个模块都被 dot-source 进来了」，
-# 顺序即依赖方向（底座 -> 上层）。新增模块必须同时加到这里。
-$script:McadbModules = @(
-    'json.ps1'      # --json 输出契约 / 版本 / wait-for-device
-    'common.ps1'    # 输出 / 注册表 / HTTP 底座
-    'help.ps1'      # 三份 usage 文案
-    'schema.ps1'    # 子命令自述（help --json 的数据源）
-    'run-dir.ps1'   # 端口与 run 目录（配置 + options.txt）
-    'jar.ps1'       # jar 跟版（只复制，不 rebuild）
-    'client.ps1'    # launch / stop 真实 PID
-    'cli.ps1'       # 参数解析 + 子命令分发
-)
+# 运行时模块清单只有一个真相源：每个模块首行的 `#@mcadb-module order=<n>` 标记。
+# 这里按 order 从小到大自动发现并 dot-source；没有标记的 .ps1（selftest /
+# contract-selftest 等测试辅助、以及入口 main.ps1 自己）不是运行时模块，
+# 既不加载也不登记，所以不存在「中央清单 vs 磁盘文件」的第二真相源，
+# 也不需要任何硬编码排除名单。order 即依赖方向（底座 -> 上层）。
+$script:McadbModules = @()
+foreach ($mcadbFile in @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.ps1' -File)) {
+    $mcadbHead = ''
+    $mcadbReader = New-Object IO.StreamReader($mcadbFile.FullName, [Text.Encoding]::UTF8)
+    try { $mcadbHead = $mcadbReader.ReadLine() } finally { $mcadbReader.Dispose() }
+    if ($mcadbHead -match '^#@mcadb-module\s+order=(\d+)') {
+        $script:McadbModules += [pscustomobject]@{ Order = [int]$Matches[1]; Name = [string]$mcadbFile.Name }
+    }
+}
+$script:McadbModules = @($script:McadbModules | Sort-Object Order | ForEach-Object { $_.Name })
 
 foreach ($mcadbModule in $script:McadbModules) {
     . (Join-Path $PSScriptRoot $mcadbModule)

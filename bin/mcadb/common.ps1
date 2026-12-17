@@ -1,11 +1,46 @@
-﻿# =====================================================================
+﻿#@mcadb-module order=20
+# =====================================================================
 #  common.ps1 - 输出 / 注册表 / HTTP 底座
 # =====================================================================
-#  最小的那层：错误输出、实例注册表读取、curl 调用、响应渲染、
-#  实例解析。别的模块都往这里找函数，这里不反过来依赖任何人。
+#  最小的那层：错误输出、实例注册表读取、端点表、curl 调用（唯一一处）、
+#  响应渲染、实例解析。别的模块都往这里找函数，这里不反过来依赖任何人。
+#
+#  HTTP 只有一条路：Invoke-HttpRequest -> Invoke-NativeCapture -> curl.exe。
+#  端点路径、token 头、$LASTEXITCODE / ErrorActionPreference 的收尾都只在这里写一次；
+#  上层（cli / json / client）一律不许自己拼 curl 参数。
 # =====================================================================
 
 function Err([string]$m) { $script:LastError = $m; [Console]::Error.WriteLine($m) }
+
+# ---- 端点表（唯一真相源）-----------------------------------------------
+#  客户端只监听本机 loopback；路径在这里写一次，help/usage 里的路径也是从这张表
+#  取的（schema.ps1 只存端点名，不存路径）。
+
+$script:Endpoints = [ordered]@{
+    health        = '/api/health'
+    state         = '/api/state'
+    functions     = '/api/functions'
+    call          = '/api/call'
+    clientcommand = '/api/clientcommand'
+    shot          = '/api/screen/shot'
+    ui            = '/api/screen/ui'
+    control       = '/api/control'
+}
+
+$script:HttpHost = '127.0.0.1'
+
+function Get-Endpoint([string]$Name) {
+    if ($script:Endpoints.Contains($Name)) { return [string]$script:Endpoints[$Name] }
+    return '/' + $Name
+}
+
+function Get-BaseUrl([int]$Port) {
+    return ('http://' + $script:HttpHost + ':' + $Port)
+}
+
+function Get-HealthUrl([int]$Port) {
+    return ((Get-BaseUrl $Port) + (Get-Endpoint 'health'))
+}
 
 # ---- 路径 --------------------------------------------------------------
 
@@ -74,13 +109,75 @@ function Resolve-Instance([string]$WantId) {
     return $list[0]
 }
 
-# ---- 输出 / HTTP -------------------------------------------------------
+# ---- 输出 --------------------------------------------------------------
 
 function Out-Json($obj) {
     $s = $obj | ConvertTo-Json -Depth 30
     # PowerShell 5.1 escapes non-ASCII as \uXXXX; restore real characters.
     $s = [regex]::Replace($s, '\\u([0-9a-fA-F]{4})', { param($m) [char][int]('0x' + $m.Groups[1].Value) })
     [Console]::Out.WriteLine($s)
+}
+
+# ---- 外部进程（唯一收尾处）--------------------------------------------
+#  $LASTEXITCODE 和 ErrorActionPreference 只在这一次收尾：任何「跑个 exe 拿输出和退出码」
+#  的地方都走这里，别再各自写一份 try/finally。
+
+function Invoke-NativeCapture([string]$FilePath, [string[]]$ArgumentList) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'SilentlyContinue'
+    try {
+        $out = & $FilePath @ArgumentList 2>$null
+        $code = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $prev }
+    $text = ''
+    if ($null -ne $out) {
+        $parts = @()
+        foreach ($o in @($out)) { if ($null -ne $o) { $parts += [string]$o } }
+        $text = ($parts -join "`n")
+    }
+    return [pscustomobject]@{ ExitCode = $code; Text = $text }
+}
+
+# ---- HTTP（唯一一处 curl）----------------------------------------------
+#  Invoke-HttpRequest 是唯一拼 curl 参数的地方：token 头、超时、请求体临时文件、
+#  二进制落盘（-o）都在这里。返回裸结果，连不上/空响应的对外契约由 Invoke-Api 管。
+
+function Invoke-HttpRequest {
+    param(
+        [int]$Port,
+        [string]$Method,
+        [string]$Path,
+        [string]$BodyJson,
+        [string]$OutFile,
+        [int]$TimeoutSec = 30
+    )
+    $url = (Get-BaseUrl $Port) + $Path
+    $curlArgs = @('-s', '-S', '--max-time', [string]$TimeoutSec)
+    if ($script:Token) { $curlArgs += @('-H', ("X-Scaffold-Token: $($script:Token)")) }
+    $tmp = $null
+    if ($BodyJson) {
+        $tmp = [IO.Path]::GetTempFileName()
+        [IO.File]::WriteAllText($tmp, $BodyJson, (New-Object Text.UTF8Encoding($false)))
+        $curlArgs += @('-H', 'Content-Type: application/json', '--data-binary', "@$tmp")
+    }
+    if ($OutFile) { $curlArgs += @('-o', $OutFile) }
+    $curlArgs += $url
+    try {
+        $r = Invoke-NativeCapture 'curl.exe' $curlArgs
+    } finally {
+        if ($tmp) { Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue }
+    }
+    return [pscustomobject]@{ Url = $url; ExitCode = $r.ExitCode; Text = $r.Text }
+}
+
+function Invoke-Api([string]$Method, [string]$EndpointName, [string]$BodyJson, [string]$OutFile) {
+    $r = Invoke-HttpRequest -Port $script:Port -Method $Method -Path (Get-Endpoint $EndpointName) -BodyJson $BodyJson -OutFile $OutFile
+    if ($r.ExitCode -ne 0) {
+        Err "mcadb: 连不上 $($r.Url) (curl 退出码 $($r.ExitCode))"
+        Exit-Contract 2 'CANNOT_CONNECT' "mcadb: 连不上 $($r.Url) (curl 退出码 $($r.ExitCode))" '先跑 mcadb devices 确认实例在跑、端口对不对；没起就 mcadb launch --project .，起不来看 <project>/run/mcadb-launch.log'
+        return
+    }
+    return $r.Text
 }
 
 function Handle-Response([string]$raw) {
@@ -114,33 +211,4 @@ function Handle-Response([string]$raw) {
     }
     [Console]::Out.WriteLine($raw)
     exit 0
-}
-
-function Invoke-Api([string]$Method, [string]$Path, [string]$BodyJson) {
-    $url = "http://127.0.0.1:$($script:Port)$Path"
-    $curlArgs = @('-s', '-S', '--max-time', 30)
-    if ($script:Token) { $curlArgs += @('-H', "X-Scaffold-Token: $($script:Token)") }
-    $tmp = $null
-    if ($BodyJson) {
-        $tmp = [IO.Path]::GetTempFileName()
-        [IO.File]::WriteAllText($tmp, $BodyJson, (New-Object Text.UTF8Encoding($false)))
-        $curlArgs += @('-H', 'Content-Type: application/json', '--data-binary', "@$tmp")
-    }
-    $curlArgs += $url
-    try {
-        $prev = $ErrorActionPreference
-        $ErrorActionPreference = 'SilentlyContinue'
-        try {
-            $lines = & curl.exe @curlArgs 2>$null
-            $code = $LASTEXITCODE
-        } finally { $ErrorActionPreference = $prev }
-        if ($code -ne 0) {
-            Err "mcadb: 连不上 $url (curl 退出码 $code)"
-            Exit-Contract 2 'CANNOT_CONNECT' "mcadb: 连不上 $url (curl 退出码 $code)" "先跑 mcadb devices 确认实例在跑、端口对不对；没起就 mcadb launch --project .，起不来看 <project>/run/mcadb-launch.log"
-            return
-        }
-        return ($lines -join "`n")
-    } finally {
-        if ($tmp) { Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue }
-    }
 }

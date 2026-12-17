@@ -130,31 +130,35 @@ foreach ($n in $functionNames) {
 # ---- module inventory ------------------------------------------------------
 $mainRel = 'bin/mcadb/main.ps1'
 $selftestRel = 'bin/mcadb/selftest.ps1'
+# 运行时模块的唯一真相源：每个 .ps1 首行的 #@mcadb-module order=<n> 标记。
+# 没有标记的 .ps1（main.ps1 入口、*-selftest.ps1 测试辅助）不是运行时模块，
+# 因此不存在「中央清单」可以和磁盘文件对不上，也没有硬编码排除名单。
 $registered = Make-ArrayList
-$regStart = -1; $regEnd = -1
-$mainLines = $fileLines[$mainRel]
-for ($i = 0; $i -lt $mainLines.Count; $i++) {
-    if ($mainLines[$i] -match '\$script:McadbModules\s*=\s*@\(') { $regStart = $i; continue }
-    if ($regStart -ge 0 -and $regEnd -lt 0) {
-        $m = [regex]::Matches($mainLines[$i], "'([A-Za-z0-9_.-]+\.ps1)'")
-        foreach ($mm in $m) {
-            [void]$registered.Add([ordered]@{ name = $mm.Groups[1].Value; location = $mainRel + ':' + ($i + 1) })
-        }
-        if ($mainLines[$i] -match '^\s*\)\s*$') { $regEnd = $i }
-    }
-}
-$regNames = @($registered | ForEach-Object { $_.name })
-$dupReg = @($regNames | Group-Object | Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Name })
 $onDiskRule = @()
 $allPs1Leaves = @()
+$unmarkedLeaves = @()
 foreach ($f in $ps1Files) {
     $leaf = [IO.Path]::GetFileName($f)
     $allPs1Leaves += $leaf
-    if ($leaf -eq 'main.ps1' -or $leaf -eq 'selftest.ps1') { continue }
-    $onDiskRule += $leaf
+    $head = ''
+    try {
+        $sr = New-Object IO.StreamReader($f, [Text.Encoding]::UTF8)
+        try { $head = $sr.ReadLine() } finally { $sr.Dispose() }
+    } catch { }
+    if ($head -match '^#@mcadb-module\s+order=(\d+)') {
+        [void]$registered.Add([ordered]@{ name = $leaf; order = [int]$Matches[1]; location = 'bin/mcadb/' + $leaf + ':1' })
+        $onDiskRule += $leaf
+    } else {
+        $unmarkedLeaves += $leaf
+    }
 }
+$registered = @($registered | Sort-Object { $_.order })
+$regNames = @($registered | ForEach-Object { $_.name })
+$regOrders = @($registered | ForEach-Object { $_.order })
+$dupReg = @($regOrders | Group-Object | Where-Object { $_.Count -gt 1 } | ForEach-Object { 'order=' + $_.Name })
 $onDiskRule = @($onDiskRule | Sort-Object)
-$unregisteredOnDisk = @($onDiskRule | Where-Object { $regNames -notcontains $_ })
+# 没标记又不是入口、又不是测试辅助的 .ps1 = 忘了打标记的运行时模块（真问题）。
+$unregisteredOnDisk = @($unmarkedLeaves | Where-Object { ($_ -ne 'main.ps1') -and ($_ -notmatch '(?i)test') } | Sort-Object)
 $missingOnDisk = @($regNames | Where-Object { $onDiskRule -notcontains $_ })
 
 # ---- runtime file set and call graph ---------------------------------------
@@ -495,6 +499,12 @@ for ($i = 0; $i -lt $cliLines.Count; $i++) {
     foreach ($mm in [regex]::Matches($t, '\$firstArg\s+-eq\s+''([a-z]+)''')) {
         [void]$cliPassItems.Add([ordered]@{ name = $mm.Groups[1].Value; location = $cliRel + ':' + $ln })
     }
+    foreach ($mm in [regex]::Matches($t, '\$cmd\s+-eq\s+''([a-z]+)''')) {
+        $nm = $mm.Groups[1].Value
+        if (-not (@($cliPassItems | ForEach-Object { $_.name }) -contains $nm)) {
+            [void]$cliPassItems.Add([ordered]@{ name = $nm; location = $cliRel + ':' + $ln })
+        }
+    }
 }
 
 $schemaLines = $fileLines[$schemaRel]
@@ -549,30 +559,33 @@ for ($c = 0; $c -lt $schemaStats.Count; $c++) {
     $schemaStats[$c].dataFieldCount = $dc
 }
 
+# contract-selftest.ps1 不再手抄命令名单：它 dot-source schema.ps1 后按
+# Get-CommandNames 校验 CLI 输出。所以「契约侧命令集」= schema 的命令集；
+# 是否又冒出一份字面量名单，由上面对全文的 commandArrayItems 检查兜底。
 $contractLines = $fileLines[$contractRel]
 $contractItems = Make-ArrayList
 $contractExpectedLine = 0
+foreach ($sc in @($schemaItems)) {
+    [void]$contractItems.Add([ordered]@{ name = $sc.name; location = 'schema.ps1(derived via Get-CommandNames)' })
+}
 for ($i = 0; $i -lt $contractLines.Count; $i++) {
-    $t = $contractLines[$i]
-    if ($t -match 'foreach\s*\(\$n\s+in\s+@\(') {
-        $contractExpectedLine = $i + 1
-        foreach ($mm in [regex]::Matches($t, "'([a-z]+)'")) {
-            [void]$contractItems.Add([ordered]@{ name = $mm.Groups[1].Value; location = $contractRel + ':' + ($i + 1) })
-        }
-    }
+    if ($contractLines[$i] -match 'Get-CommandNames') { $contractExpectedLine = $i + 1; break }
 }
 
-$helpLines = $fileLines[$helpRel]
+# help 的用法行已经由 schema 渲染（help.ps1 里不再有手抄的 '  mcadb ... 字面量），
+# 所以这里跑真入口拿真实输出再对拍 —— 比静态扫字面量更接近用户看到的东西。
 $helpItems = Make-ArrayList
-$inShowHelp = $false
-for ($i = 0; $i -lt $helpLines.Count; $i++) {
-    $t = $helpLines[$i]
-    if ($t -match '^function\s+Show-Help') { $inShowHelp = $true; continue }
-    if ($inShowHelp -and $t -match '^function\s+Show-LaunchHelp') { $inShowHelp = $false; continue }
-    if (-not $inShowHelp) { continue }
-    $m = [regex]::Match($t, "^\s+'  mcadb(?:\s+\[-s <id>\])?\s+([a-z]+)")
-    if ($m.Success) { [void]$helpItems.Add([ordered]@{ name = $m.Groups[1].Value; location = $helpRel + ':' + ($i + 1) }) }
-}
+try {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $helpOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'bin/mcadb/main.ps1') help 2>&1
+    } finally { $ErrorActionPreference = $prevEap }
+    foreach ($hl in @($helpOut)) {
+        $m = [regex]::Match([string]$hl, '^\s+mcadb(?:\s+\[-s <id>\])?\s+([a-z]+)')
+        if ($m.Success) { [void]$helpItems.Add([ordered]@{ name = $m.Groups[1].Value; location = 'bin/mcadb/help.ps1(rendered)' }) }
+    }
+} catch { }
 $cliAllNames = @($cliSwitchItems | ForEach-Object { $_.name }) + @($cliPassItems | ForEach-Object { $_.name })
 $cliAllNames = @($cliAllNames | Sort-Object -Unique)
 $schemaNames = @($schemaItems | ForEach-Object { $_.name } | Sort-Object -Unique)

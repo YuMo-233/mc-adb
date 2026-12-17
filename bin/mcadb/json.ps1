@@ -1,4 +1,5 @@
-﻿# =====================================================================
+﻿#@mcadb-module order=10
+# =====================================================================
 #  json.ps1 - 机器可读输出契约（--json）
 # =====================================================================
 #  契约: stdout 只有一个 JSON 对象，形状固定为
@@ -84,18 +85,9 @@ function Get-ApiVersion { return '1.0.0' }
 # 没有实例、或响应里没这个字段，就返回 $null —— 不编一个版本号出来。
 function Get-ModVersion($Inst) {
     if ($null -eq $Inst -or [int]$Inst.port -le 0) { return $null }
-    $url = "http://127.0.0.1:$($Inst.port)/api/health"
-    $curlArgs = @('-s', '-S', '--max-time', '3')
-    if ($script:Token) { $curlArgs += @('-H', "X-Scaffold-Token: $($script:Token)") }
-    $curlArgs += $url
-    $prev = $ErrorActionPreference
-    $ErrorActionPreference = 'SilentlyContinue'
-    try {
-        $out = & curl.exe @curlArgs 2>$null
-        $code = $LASTEXITCODE
-    } finally { $ErrorActionPreference = $prev }
-    if ($code -ne 0) { return $null }
-    $body = (@($out) | ForEach-Object { [string]$_ }) -join "`n"
+    $r = Invoke-HttpRequest -Port ([int]$Inst.port) -Method 'GET' -Path (Get-Endpoint 'health') -TimeoutSec 3
+    if ($r.ExitCode -ne 0) { return $null }
+    $body = $r.Text
     if ([string]::IsNullOrWhiteSpace($body)) { return $null }
     try { $obj = $body | ConvertFrom-Json } catch { return $null }
     if ($null -eq $obj) { return $null }
@@ -110,7 +102,7 @@ function Get-ModVersion($Inst) {
 # adb 的 wait-for-device：轮询 /api/health 直到就绪。
 # 就绪 = 连得上 + ok:true。超时按「连不上」收场（退出码 2 + hint）。
 function Wait-ForDevice($Inst, [int]$TimeoutSec) {
-    $url = "http://127.0.0.1:$($Inst.port)/api/health"
+    $url = Get-HealthUrl ([int]$Inst.port)
     $deadline = [datetime]::UtcNow.AddSeconds($TimeoutSec)
     while ($true) {
         if (Test-Health ([int]$Inst.port)) { return }

@@ -1,4 +1,5 @@
-﻿# =====================================================================
+﻿#@mcadb-module order=70
+# =====================================================================
 #  client.ps1 - 客户端起停（launch / stop 真实 PID）
 # =====================================================================
 #  为什么要这么写：
@@ -26,17 +27,10 @@ function Get-ProcessCommandLine([int]$ProcId) {
 
 function Test-Health([int]$Port) {
     if ($Port -lt 1 -or $Port -gt 65535) { return $false }
-    $curlArgs = @('-s', '-S', '--max-time', '3')
-    if ($script:Token) { $curlArgs += @('-H', "X-Scaffold-Token: $($script:Token)") }
-    $curlArgs += "http://127.0.0.1:$Port/api/health"
-    $prev = $ErrorActionPreference
-    $ErrorActionPreference = 'SilentlyContinue'
-    try {
-        $out = & curl.exe @curlArgs 2>$null
-        $code = $LASTEXITCODE
-    } finally { $ErrorActionPreference = $prev }
-    if ($code -ne 0 -or $null -eq $out) { return $false }
-    $body = ($out -join "`n")
+    # 健康检查也走同一个 HTTP 底座，不再自己拼 curl 和 token 头；3 秒超时保持不变。
+    $resp = Invoke-HttpRequest -Port $Port -Method 'GET' -Path (Get-Endpoint 'health') -TimeoutSec 3
+    if ($resp.ExitCode -ne 0) { return $false }
+    $body = $resp.Text
     if ([string]::IsNullOrWhiteSpace($body)) { return $false }
     try { $obj = $body | ConvertFrom-Json } catch { return $false }
     if ($null -eq $obj) { return $false }
@@ -64,19 +58,16 @@ function Write-LaunchRecord([string]$Path, $Record) {
 # ---- launch -----------------------------------------------------------
 
 function Invoke-Launch([string[]]$Arguments) {
+    # 全局参数（--project/--port/--json/--help）已在 cli.ps1 的统一解析里剥掉了，
+    # 这里只收 launch 自己的参数（--timeout/--sync-jar），不再重复一套全局解析。
     $opt = @{
-        Project = $null; Port = 0; Timeout = 0; SyncJar = $null
+        Project = $script:OptProject; Port = 0; Timeout = 0; SyncJar = $null
     }
+    if ($script:OptPortRaw) { $opt.Port = ConvertTo-PortNumber $script:OptPortRaw 'mcadb launch' }
     $k = 0
     while ($k -lt $Arguments.Count) {
         $a = [string]$Arguments[$k]
-        if ($a -eq '-h' -or $a -eq '--help' -or $a -eq '-?') { Show-LaunchHelp; exit 0 }
-        elseif ($a -eq '--json') { $script:JsonMode = $true }
-        elseif ($a -eq '--project') { $k++; if ($k -ge $Arguments.Count) { Exit-Contract 1 'BAD_ARG' 'mcadb launch: --project 缺少参数' '例子：mcadb launch --project .（不给就在当前目录往上找 gradlew.bat + build.gradle）' }; $opt.Project = [string]$Arguments[$k] }
-        elseif ($a -like '--project=*') { $opt.Project = $a.Substring(10) }
-        elseif ($a -eq '--port') { $k++; if ($k -ge $Arguments.Count) { Exit-Contract 1 'BAD_ARG' 'mcadb launch: --port 缺少参数' '例子：--port 25599；不写就用 run/config 里的 [http] port，再没有就 25599' }; $opt.Port = ConvertTo-PortNumber $Arguments[$k] 'mcadb launch' }
-        elseif ($a -like '--port=*') { $opt.Port = ConvertTo-PortNumber $a.Substring(7) 'mcadb launch' }
-        elseif ($a -eq '--timeout') { $k++; if ($k -ge $Arguments.Count) { Exit-Contract 1 'BAD_ARG' 'mcadb launch: --timeout 缺少参数' '例子：--timeout 900（等客户端就绪的秒数，默认 900）' }; $opt.Timeout = [int]$Arguments[$k] }
+        if ($a -eq '--timeout') { $k++; if ($k -ge $Arguments.Count) { Exit-Contract 1 'BAD_ARG' 'mcadb launch: --timeout 缺少参数' '例子：--timeout 900（等客户端就绪的秒数，默认 900）' }; $opt.Timeout = [int]$Arguments[$k] }
         elseif ($a -like '--timeout=*') { $opt.Timeout = [int]$a.Substring(10) }
         elseif ($a -eq '--sync-jar') { $k++; if ($k -ge $Arguments.Count) { Exit-Contract 1 'BAD_ARG' 'mcadb launch: --sync-jar 缺少参数' '例子：--sync-jar build/libs/mcadb-1.0.0.jar' }; $opt.SyncJar = [string]$Arguments[$k] }
         elseif ($a -like '--sync-jar=*') { $opt.SyncJar = $a.Substring(11) }
@@ -204,18 +195,12 @@ function Invoke-Launch([string[]]$Arguments) {
 # ---- stop -------------------------------------------------------------
 
 function Invoke-Stop([string[]]$Arguments) {
-    $opt = @{ Project = $null; Port = 0 }
-    $k = 0
-    while ($k -lt $Arguments.Count) {
-        $a = [string]$Arguments[$k]
-        if ($a -eq '-h' -or $a -eq '--help' -or $a -eq '-?') { Show-StopHelp; exit 0 }
-        elseif ($a -eq '--json') { $script:JsonMode = $true }
-        elseif ($a -eq '--project') { $k++; if ($k -ge $Arguments.Count) { Exit-Contract 1 'BAD_ARG' 'mcadb stop: --project 缺少参数' '例子：mcadb stop --project .' }; $opt.Project = [string]$Arguments[$k] }
-        elseif ($a -like '--project=*') { $opt.Project = $a.Substring(10) }
-        elseif ($a -eq '--port') { $k++; if ($k -ge $Arguments.Count) { Exit-Contract 1 'BAD_ARG' 'mcadb stop: --port 缺少参数' '例子：--port 25599（要和启动记录里的端口一致）' }; $opt.Port = ConvertTo-PortNumber $Arguments[$k] 'mcadb stop' }
-        elseif ($a -like '--port=*') { $opt.Port = ConvertTo-PortNumber $a.Substring(7) 'mcadb stop' }
-        else { Exit-Contract 1 'BAD_ARG' "mcadb stop: 未知参数: $a" '只认 --project/--port/--json/--help，看 mcadb stop --help' }
-        $k++
+    # 全局参数（--project/--port/--json/--help）已在 cli.ps1 的统一解析里剥掉了，
+    # 这里不再重复一套全局解析；stop 没有自己的额外参数。
+    $opt = @{ Project = $script:OptProject; Port = 0 }
+    if ($script:OptPortRaw) { $opt.Port = ConvertTo-PortNumber $script:OptPortRaw 'mcadb stop' }
+    if ($Arguments.Count -gt 0) {
+        Exit-Contract 1 'BAD_ARG' "mcadb stop: 未知参数: $($Arguments[0])" '只认 --project/--port/--json/--help，看 mcadb stop --help'
     }
 
     $project = Resolve-ProjectDir $opt.Project

@@ -173,9 +173,19 @@ Assert-Check ($r.Ec -eq 0 -and $r.Json.ok -eq $true) 'help --json 退出码 0 �
 $commands = @($r.Json.data.commands)
 $names = @($commands | ForEach-Object { $_.name })
 Assert-Check ($names.Count -ge 8) ('help --json 列出子命令（' + $names.Count + ' 条）')
-foreach ($n in @('devices','status','functions','call','command','shot','ui','control','launch','stop','version','help')) {
-    Assert-Check ($names -contains $n) ('help --json 列出 ' + $n)
+# 子命令名单的唯一真相源是 schema.ps1：这里 dot-source 它拿到应有的名单，
+# 再核对 CLI 实际吐出来的就是这一份 —— 不再手抄一份名单（手抄必漂移）。
+$schemaFile = Join-Path $PSScriptRoot 'schema.ps1'
+$schemaNames = @()
+if (Test-Path -LiteralPath $schemaFile) {
+    . $schemaFile
+    $schemaNames = @(Get-CommandNames | Sort-Object)
 }
+Assert-Check ($schemaNames.Count -ge 8) ('schema.ps1 声明了子命令（' + $schemaNames.Count + ' 条）')
+foreach ($n in $schemaNames) {
+    Assert-Check ($names -contains $n) ('help --json 列出 schema 里的 ' + $n)
+}
+Assert-Check ((@($names | Sort-Object) -join ',') -eq ($schemaNames -join ',')) 'help --json 的子命令集合与 schema 完全一致（不多不少）'
 foreach ($c in $commands) {
     $okShape = ($null -ne $c.PSObject.Properties['summary']) -and ($null -ne $c.PSObject.Properties['usage']) -and ($null -ne $c.PSObject.Properties['params']) -and ($null -ne $c.PSObject.Properties['data']) -and ($null -ne $c.PSObject.Properties['exits'])
     Assert-Check $okShape ('help --json ' + $c.name + ' 带 summary/usage/params/data/exits')
