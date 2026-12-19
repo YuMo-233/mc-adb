@@ -1,5 +1,6 @@
 package com.yumo233.mcadb.core;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -45,5 +46,45 @@ public final class CapabilityGateway {
             return;
         }
         idempotencyCache.putIfAbsent(cacheKey(name, idempotencyKey), envelope);
+    }
+
+    // ------------------------------------------------------------------
+    // 预算上限（步骤 2）
+    // ------------------------------------------------------------------
+
+    /** 编辑函数的单次操作上限：函数名 -> 允许的最大格子数 / 实体数。 */
+    private static final Map<String, Long> BUDGET_CAPS = Map.of(
+            "mc.setBlocks", 32768L,
+            "mc.clone", 32768L,
+            "mc.replace", 65536L,
+            "mc.spawnEntity", 64L);
+
+    /** 返回该函数的预算上限，未配置返回 null。 */
+    public static Long budgetCap(String function) {
+        return BUDGET_CAPS.get(function);
+    }
+
+    /**
+     * 预算校验：超过上限返回 {@code {ok:false,error:{code:BUDGET_EXCEEDED,hint:...}}}，
+     * 未超或该函数未配上限则返回 null（调用方直接继续执行）。
+     */
+    public static Map<String, Object> checkBudget(String function, long actual) {
+        Long cap = budgetCap(function);
+        if (cap == null || actual <= cap) {
+            return null;
+        }
+        return budgetExceeded(function, actual, cap);
+    }
+
+    /** 构造超限错误包络，hint 说清楚函数名、实际值与上限。 */
+    public static Map<String, Object> budgetExceeded(String function, long actual, long limit) {
+        Map<String, Object> code = new LinkedHashMap<>();
+        code.put("code", "BUDGET_EXCEEDED");
+        code.put("hint", "function " + function + " tried to touch " + actual
+                + " cells/entities but the per-call budget is " + limit);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", false);
+        out.put("error", code);
+        return out;
     }
 }
