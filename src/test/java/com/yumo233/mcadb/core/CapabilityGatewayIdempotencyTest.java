@@ -54,7 +54,7 @@ class CapabilityGatewayIdempotencyTest {
 
         assertEquals(1, executions.get(), "首次调用必须执行一次");
         assertEquals("miss", data(result).get("idempotency"));
-        assertEquals(1, data(result).get("calls"));
+        assertEquals(1, result.get("calls"), "首次调用应返回函数实际计数");
     }
 
     @Test
@@ -69,7 +69,7 @@ class CapabilityGatewayIdempotencyTest {
 
         assertEquals(afterFirst, executions.get(), "同键第二次调用不得重复执行函数");
         assertEquals("hit", data(second).get("idempotency"));
-        assertEquals(afterFirst, data(second).get("calls"), "命中必须返回上次的结果值");
+        assertEquals(afterFirst, second.get("calls"), "命中必须返回上次的结果值");
     }
 
     @SuppressWarnings("unchecked")
