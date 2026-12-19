@@ -35,7 +35,7 @@ class FileTransferPathTest {
 
     @Test
     @DisplayName("绝对路径被拒，普通相对路径正常解析且落在 run/ 之内")
-    void rejectsAbsoluteAndResolvesRelative() {
+    void rejectsAbsoluteAndResolvesRelative() throws Exception {
         FileTransfer.Rejected absolute = assertThrows(FileTransfer.Rejected.class,
                 () -> FileTransfer.resolve(root, "/etc/passwd"));
         assertEquals("PATH_ESCAPE", absolute.code());

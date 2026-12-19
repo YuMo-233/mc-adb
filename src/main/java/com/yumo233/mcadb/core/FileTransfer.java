@@ -63,7 +63,7 @@ public final class FileTransfer {
         if (remotePath == null || remotePath.isBlank()) {
             throw new Rejected("INVALID_ARGS", "path is required", HINT_ARG);
         }
-        String text = remotePath.trim().replace('\', '/');
+        String text = remotePath.trim().replace('\\', '/');
         if (text.startsWith("/")) {
             throw new Rejected("PATH_ESCAPE", "absolute path is not allowed: " + remotePath, HINT_PATH);
         }
