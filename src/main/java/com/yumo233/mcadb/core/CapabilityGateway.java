@@ -1,6 +1,9 @@
 package com.yumo233.mcadb.core;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -86,5 +89,45 @@ public final class CapabilityGateway {
         out.put("ok", false);
         out.put("error", code);
         return out;
+    }
+
+    // ------------------------------------------------------------------
+    // 回滚（步骤 3）：按 undoKey 存执行前的恢复动作，rollback 逆序回放
+    // ------------------------------------------------------------------
+
+    /** undoKey -> 按记录顺序排列的恢复动作。 */
+    private final Map<String, List<Runnable>> undoStore = new ConcurrentHashMap<>();
+
+    /**
+     * 登记一个恢复动作：编辑函数在改动世界之前调用，把「怎么改回去」塞进来。
+     * undoKey 为空时什么都不做（不带 undoKey = 零开销）。
+     */
+    public void recordUndo(String undoKey, Runnable restore) {
+        if (undoKey == null || undoKey.isBlank() || restore == null) {
+            return;
+        }
+        undoStore.computeIfAbsent(undoKey, k -> Collections.synchronizedList(new ArrayList<>()))
+                .add(restore);
+    }
+
+    /**
+     * 回滚：把该 undoKey 下登记的恢复动作按「相反顺序」全部执行并清空该键。
+     *
+     * @return 实际回放的恢复动作数量；键不存在或为空时返回 0
+     */
+    public int rollback(String undoKey) {
+        if (undoKey == null || undoKey.isBlank()) {
+            return 0;
+        }
+        List<Runnable> list = undoStore.remove(undoKey);
+        if (list == null || list.isEmpty()) {
+            return 0;
+        }
+        int count = 0;
+        for (int i = list.size() - 1; i >= 0; i--) {
+            list.get(i).run();
+            count++;
+        }
+        return count;
     }
 }

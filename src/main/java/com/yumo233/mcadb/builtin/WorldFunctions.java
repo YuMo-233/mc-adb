@@ -3,6 +3,7 @@ package com.yumo233.mcadb.builtin;
 import com.yumo233.mcadb.api.Param;
 import com.yumo233.mcadb.api.ScaffoldApi;
 import com.yumo233.mcadb.api.ScaffoldFunction;
+import com.yumo233.mcadb.core.CapabilityGateway;
 import com.yumo233.mcadb.core.FunctionRegistry;
 import com.yumo233.mcadb.core.ScaffoldServer;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
@@ -83,6 +84,17 @@ public final class WorldFunctions {
                         ((Number) args.get("x")).doubleValue(),
                         ((Number) args.get("y")).doubleValue(),
                         ((Number) args.get("z")).doubleValue()));
+
+        ScaffoldApi.registerBuiltin("mc.rollback", "按 undoKey 逆序回放该键下登记的恢复动作，把编辑操作改回去",
+                List.of(Param.stringParam("undoKey")),
+                args -> {
+                    String key = (String) args.get("undoKey");
+                    int restored = CapabilityGateway.instance().rollback(key);
+                    Map<String, Object> out = new LinkedHashMap<>();
+                    out.put("ok", true);
+                    out.put("restored", restored);
+                    return out;
+                });
     }
 
     // ------------------------------------------------------------------
