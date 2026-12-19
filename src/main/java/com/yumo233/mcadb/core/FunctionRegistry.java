@@ -230,6 +230,22 @@ public final class FunctionRegistry {
         if (fn == null) {
             return error("no such function: " + name);
         }
+        // 可选幂等键：同函数名 + 同键的第二次进程内调用直接返回上次结果，不重复执行。
+        String idemKey = idempotencyKey(rawArgs);
+        if (idemKey != null) {
+            Object cached = CapabilityGateway.instance().cachedResult(name, idemKey);
+            if (cached != null) {
+                return markIdempotent(cached, "hit");
+            }
+            Object result = runFunction(name, fn, rawArgs);
+            CapabilityGateway.instance().storeResult(name, idemKey, result);
+            return markIdempotent(result, "miss");
+        }
+        return runFunction(name, fn, rawArgs);
+    }
+
+    /** 真正的执行：查表已在外层做完，这里负责校验参数 + 调用 + 归一化（不抛异常）。 */
+    private Object runFunction(String name, RegisteredFunction fn, Map<String, Object> rawArgs) {
         Coerced coerced = coerce(name, rawArgs);
         if (!coerced.isOk()) {
             return error(coerced.error());
@@ -241,6 +257,39 @@ public final class FunctionRegistry {
             return error(errorMessage(t));
         }
         return normalize(result);
+    }
+
+    /** 从原始参数里取幂等键：非空字符串才生效，否则返回 null（零开销路径）。 */
+    private static String idempotencyKey(Map<String, Object> rawArgs) {
+        if (rawArgs == null) {
+            return null;
+        }
+        Object v = rawArgs.get("idempotencyKey");
+        if (v instanceof String s && !s.isBlank()) {
+            return s;
+        }
+        return null;
+    }
+
+    /** 在结果包络里写一条 {@code data.idempotency = hit|miss}（不改原对象，浅拷贝顶层）。 */
+    private static Object markIdempotent(Object envelope, String hit) {
+        if (!(envelope instanceof Map<?, ?> map)) {
+            return envelope;
+        }
+        Map<String, Object> copy = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> e : map.entrySet()) {
+            copy.put(String.valueOf(e.getKey()), e.getValue());
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        Object existing = copy.get("data");
+        if (existing instanceof Map<?, ?> dm) {
+            for (Map.Entry<?, ?> e : dm.entrySet()) {
+                data.put(String.valueOf(e.getKey()), e.getValue());
+            }
+        }
+        data.put("idempotency", hit);
+        copy.put("data", data);
+        return copy;
     }
 
     // ------------------------------------------------------------------
