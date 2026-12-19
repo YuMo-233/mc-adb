@@ -277,7 +277,7 @@ function Get-CommandSchema {
                 [ordered]@{ name = '--json'; required = $false; value = $null; desc = '输出单个 JSON 对象' }
             )
             data    = [ordered]@{ already = '是否已经在跑 / serial = 实例 id / port = 端口 / pid = 客户端进程号' }
-            exits   = '0 成功 / 1 参数错误或找不到项目 / 2 连不上或启动超时 / 5 客户端已健康但没注册'
+            exits   = '0 成功 / 1 参数错误或找不到项目 / 2 连不上或客户端已健康但没注册 / 5 客户端启动超时（5 只保留给 launch 超时）'
         }
         [ordered]@{
             name     = 'stop'

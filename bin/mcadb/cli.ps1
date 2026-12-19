@@ -333,7 +333,11 @@ function Invoke-McadbMain([string[]]$Arguments) {
                     $j++
                 }
                 $inst = Connect-Instance $serial
-                Handle-Response (Invoke-HttpRequest -Port ([int]$script:Port) -Method 'GET' -Path ((Get-Endpoint 'logcat') + '?lines=' + $lines))
+                $resp = Invoke-HttpRequest -Port ([int]$script:Port) -Method 'GET' -Path ((Get-Endpoint 'logcat') + '?lines=' + $lines)
+                if ($resp.ExitCode -ne 0) {
+                    Exit-Contract 2 'CANNOT_CONNECT' "mcadb: 连不上 $($resp.Url) (curl 退出码 $($resp.ExitCode))" '先跑 mcadb devices 确认实例在跑、端口对不对；没起就 mcadb launch --project .'
+                }
+                Handle-Response $resp.Text
             }
             'screenrecord' {
                 $fps = 5
