@@ -55,13 +55,21 @@ class ScreenRecordSpecTest {
     @DisplayName("从 PNG 的 IHDR 读出宽高，非法 PNG 返回 null")
     void readsPngSizeOrNull() {
         byte[] png = new byte[24];
-        png[0] = (byte) 0x89; png[1] = 0x50; png[2] = 0x4E; png[3] = 0x47;
-        png[12] = 'I'; png[13] = 'H'; png[14] = 'D'; png[15] = 'R';
-        png[16] = 0; png[17] = 0; png[18] = 0x07; png[19] = 0x80;   // 1920
-        png[20] = 0; png[21] = 0; png[22] = 0x04; png[23] = 0x38;   // 1080
+        png[0] = (byte) 0x89; png[1] = (byte) 0x50; png[2] = (byte) 0x4E; png[3] = (byte) 0x47;
+        png[12] = (byte) 'I'; png[13] = (byte) 'H'; png[14] = (byte) 'D'; png[15] = (byte) 'R';
+        putInt(png, 16, 1920);
+        putInt(png, 20, 1080);
         int[] size = ScreenRecordSpec.pngSize(png);
         assertEquals(1920, size[0]);
         assertEquals(1080, size[1]);
         assertNull(ScreenRecordSpec.pngSize(new byte[]{1, 2, 3}));
+    }
+
+    /** 往 PNG 的 IHDR 里按大端写一个 32 位值。 */
+    private static void putInt(byte[] data, int offset, int value) {
+        data[offset] = (byte) (value >>> 24);
+        data[offset + 1] = (byte) (value >>> 16);
+        data[offset + 2] = (byte) (value >>> 8);
+        data[offset + 3] = (byte) value;
     }
 }
