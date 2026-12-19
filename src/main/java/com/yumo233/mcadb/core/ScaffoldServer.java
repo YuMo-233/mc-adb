@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import com.yumo233.mcadb.api.ScaffoldApi;
 import com.yumo233.mcadb.api.Scope;
 import com.yumo233.mcadb.builtin.DiscoveryFunctions;
+import com.yumo233.mcadb.builtin.FileTransferFunctions;
 import com.yumo233.mcadb.builtin.ServerFunctions;
 import com.yumo233.mcadb.builtin.WorldFunctions;
 import com.yumo233.mcadb.config.ScaffoldConfig;
@@ -289,6 +290,7 @@ public final class ScaffoldServer {
         WorldFunctions.registerAll(ScaffoldApi.registry());
         ServerFunctions.registerAll(ScaffoldApi.registry());
         DiscoveryFunctions.registerAll(ScaffoldApi.registry());
+        FileTransferFunctions.registerAll(ScaffoldApi.registry());
         LOGGER.info("[mc-adb] 已注册 {} 个内置函数（mc.* 前缀）。", ScaffoldApi.registry().size());
     }
 

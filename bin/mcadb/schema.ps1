@@ -14,7 +14,7 @@
 # =====================================================================
 
 function Get-CommandSchema {
-    return @(
+   return @(
         [ordered]@{
             name     = 'devices'
             summary  = '列出所有运行中的实例（读注册表，不发 HTTP）'
@@ -97,6 +97,41 @@ function Get-CommandSchema {
             exits   = '0 成功 / 1 缺少指令文本 / 2 连不上 / 3 服务端 ok:false'
         }
         [ordered]@{
+            name     = 'shell'
+            summary  = 'command 的别名（直通客户端指令）'
+            dispatch = 'switch'
+            method   = 'POST'
+            endpoint = 'clientcommand'
+            usage    = 'mcadb [-s <id>] shell <text ...> [--json]'
+            params   = @(
+                [ordered]@{ name = '<text>'; required = $true; value = '<指令>'; desc = '指令文本，带空格时会自动拼回去' }
+                [ordered]@{ name = '-s, --serial <id>'; required = $false; value = '<id>'; desc = '只在指定的实例 id 上执行' }
+                [ordered]@{ name = '--wait-for-device [秒]'; required = $false; value = '[秒]'; desc = '先等客户端就绪，默认 60 秒' }
+                [ordered]@{ name = '--json'; required = $false; value = $null; desc = '输出单个 JSON 对象' }
+            )
+            data    = [ordered]@{ result = '指令执行结果，原样透传' }
+            exits   = '0 成功 / 1 缺少指令文本 / 2 连不上 / 3 服务端 ok:false'
+        }
+        [ordered]@{
+            name     = 'input'
+            summary  = '模拟触屏与按键：tap / swipe / key / text'
+            dispatch = 'switch'
+            method   = 'POST'
+            endpoint = 'inputTap|inputSwipe|inputKey|inputText'
+            usage    = 'mcadb [-s <id>] input tap x y | swipe x1 y1 x2 y2 [durationMs] | key KEY | text 文本 [--json]'
+            params   = @(
+                [ordered]@{ name = 'tap x y'; required = $false; value = 'x y'; desc = '点击坐标，两个整数' }
+                [ordered]@{ name = 'swipe x1 y1 x2 y2 [durationMs]'; required = $false; value = 'x1 y1 x2 y2 [ms]'; desc = '滑动起点、终点与毫秒数，默认 300' }
+                [ordered]@{ name = 'key KEY'; required = $false; value = 'KEY'; desc = '按键名，如 E / ESCAPE' }
+                [ordered]@{ name = 'text 文本'; required = $false; value = '文本'; desc = '要输入的文本' }
+                [ordered]@{ name = '-s, --serial <id>'; required = $false; value = '<id>'; desc = '只在指定的实例 id 上执行' }
+                [ordered]@{ name = '--wait-for-device [秒]'; required = $false; value = '[秒]'; desc = '先等客户端就绪，默认 60 秒' }
+                [ordered]@{ name = '--json'; required = $false; value = $null; desc = '输出单个 JSON 对象' }
+            )
+            data    = [ordered]@{ result = '输入动作执行结果，原样透传' }
+            exits   = '0 成功 / 1 参数或动作名错误 / 2 连不上 / 3 服务端 ok:false'
+        }
+        [ordered]@{
             name     = 'shot'
             summary  = '截当前画面 PNG'
             dispatch = 'switch'
@@ -144,6 +179,89 @@ function Get-CommandSchema {
             exits   = '0 成功 / 1 状态值不合法 / 2 连不上 / 3 服务端 ok:false'
         }
         [ordered]@{
+            name     = 'push'
+            summary  = '把本地文件推到实例运行目录'
+            dispatch = 'switch'
+            method   = 'POST'
+            endpoint = 'fsPush'
+            usage    = 'mcadb [-s <id>] push <本地文件> <远端相对路径> [--json]'
+            params   = @(
+                [ordered]@{ name = '<本地文件>'; required = $true; value = '<path>'; desc = '要推送的本地文件，单文件上限 32MB' }
+                [ordered]@{ name = '<远端相对路径>'; required = $true; value = '<path>'; desc = '实例运行目录下的相对路径，不能以 / 开头或越界' }
+                [ordered]@{ name = '-s, --serial <id>'; required = $false; value = '<id>'; desc = '只在指定的实例 id 上执行' }
+                [ordered]@{ name = '--wait-for-device [秒]'; required = $false; value = '[秒]'; desc = '先等客户端就绪，默认 60 秒' }
+                [ordered]@{ name = '--json'; required = $false; value = $null; desc = '输出单个 JSON 对象' }
+            )
+            data    = [ordered]@{ result = '服务端回执（路径 / 字节数 / 提示）' }
+            exits   = '0 成功 / 1 参数或本地文件错误 / 2 连不上 / 3 服务端 ok:false'
+        }
+        [ordered]@{
+            name     = 'pull'
+            summary  = '从实例运行目录拉回文件'
+            dispatch = 'switch'
+            method   = 'GET'
+            endpoint = 'fsPull'
+            usage    = 'mcadb [-s <id>] pull <远端相对路径> [本地路径 | -o <file>] [--json]'
+            params   = @(
+                [ordered]@{ name = '<远端相对路径>'; required = $true; value = '<path>'; desc = '实例运行目录下的相对路径' }
+                [ordered]@{ name = '[本地路径]'; required = $false; value = '<path>'; desc = '保存位置，省略时用 -o 指定' }
+                [ordered]@{ name = '-o, --out <file>'; required = $false; value = '<file>'; desc = '保存到本地的文件路径' }
+                [ordered]@{ name = '-s, --serial <id>'; required = $false; value = '<id>'; desc = '只在指定的实例 id 上执行' }
+                [ordered]@{ name = '--wait-for-device [秒]'; required = $false; value = '[秒]'; desc = '先等客户端就绪，默认 60 秒' }
+                [ordered]@{ name = '--json'; required = $false; value = $null; desc = '输出单个 JSON 对象' }
+            )
+            data    = [ordered]@{ path = '本地落盘路径'; bytes = '字节数' }
+            exits   = '0 成功 / 1 参数错误 / 2 连不上 / 3 服务端 ok:false'
+        }
+        [ordered]@{
+            name     = 'logcat'
+            summary  = '读客户端日志尾部'
+            dispatch = 'switch'
+            method   = 'GET'
+            endpoint = 'logcat'
+            usage    = 'mcadb [-s <id>] logcat [--lines <n>] [--json]'
+            params   = @(
+                [ordered]@{ name = '--lines <n>'; required = $false; value = '<n>'; desc = '取日志尾部行数，默认 200，上限 5000' }
+                [ordered]@{ name = '-s, --serial <id>'; required = $false; value = '<id>'; desc = '只在指定的实例 id 上执行' }
+                [ordered]@{ name = '--wait-for-device [秒]'; required = $false; value = '[秒]'; desc = '先等客户端就绪，默认 60 秒' }
+                [ordered]@{ name = '--json'; required = $false; value = $null; desc = '输出单个 JSON 对象' }
+            )
+            data    = [ordered]@{ lines = '日志文本（尾部若干行）' }
+            exits   = '0 成功 / 1 参数错误 / 2 连不上 / 3 服务端 ok:false'
+        }
+        [ordered]@{
+            name     = 'screenrecord'
+            summary  = '录制客户端画面为逐帧 PNG'
+            dispatch = 'switch'
+            method   = 'POST'
+            endpoint = 'screenRecord'
+            usage    = 'mcadb [-s <id>] screenrecord [--fps <n>] [--seconds <n>] [-o <dir>] [--json]'
+            params   = @(
+                [ordered]@{ name = '--fps <n>'; required = $false; value = '<n>'; desc = '帧率，默认 5，上限 10' }
+                [ordered]@{ name = '--seconds <n>'; required = $false; value = '<n>'; desc = '录制秒数，默认 10，上限 30' }
+                [ordered]@{ name = '-o, --out <dir>'; required = $false; value = '<dir>'; desc = '输出目录，默认写到实例运行目录' }
+                [ordered]@{ name = '-s, --serial <id>'; required = $false; value = '<id>'; desc = '只在指定的实例 id 上执行' }
+                [ordered]@{ name = '--wait-for-device [秒]'; required = $false; value = '[秒]'; desc = '先等客户端就绪，默认 60 秒' }
+                [ordered]@{ name = '--json'; required = $false; value = $null; desc = '输出单个 JSON 对象' }
+            )
+            data    = [ordered]@{ dir = '输出目录'; relative = '相对运行目录的路径'; frames = '帧数'; fps = '帧率'; seconds = '秒数'; durationMs = '实际时长毫秒'; manifest = 'manifest.json 内容' }
+            exits   = '0 成功 / 1 参数错误 / 2 连不上 / 3 服务端 ok:false'
+        }
+        [ordered]@{
+            name     = 'forward'
+            summary  = '列出可转发的实例端口（当前版本不做真实端口转发）'
+            dispatch = 'switch'
+            method   = ''
+            endpoint = ''
+            usage    = 'mcadb forward --list [--json]'
+            params   = @(
+                [ordered]@{ name = '--list'; required = $true; value = $null; desc = '只支持 --list：列出运行中实例的 id / port / side' }
+                [ordered]@{ name = '--json'; required = $false; value = $null; desc = '输出单个 JSON 对象' }
+            )
+            data    = [ordered]@{ count = '实例个数'; forwards = '可转发项数组，每项含 id / port / side' }
+            exits   = '0 成功 / 1 缺少 --list 或参数错误'
+        }
+        [ordered]@{
             name     = 'launch'
             summary  = '起客户端（对齐 jar、写端口、等就绪、记 PID）'
             dispatch = 'passthrough'
@@ -159,7 +277,7 @@ function Get-CommandSchema {
                 [ordered]@{ name = '--json'; required = $false; value = $null; desc = '输出单个 JSON 对象' }
             )
             data    = [ordered]@{ already = '是否已经在跑 / serial = 实例 id / port = 端口 / pid = 客户端进程号' }
-            exits   = '0 成功 / 1 参数错误或找不到项目 / 2 连不上 / 5 客户端没就绪'
+            exits   = '0 成功 / 1 参数错误或找不到项目 / 2 连不上或客户端已健康但没注册 / 5 客户端启动超时（5 只保留给 launch 超时）'
         }
         [ordered]@{
             name     = 'stop'

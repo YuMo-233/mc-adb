@@ -215,20 +215,174 @@ function Invoke-McadbMain([string[]]$Arguments) {
                 } else {
                     $body = '{"name":' + ($fn | ConvertTo-Json -Compress) + '}'
                 }
-                $inst = Connect-Instance $serial
-                Handle-Response (Invoke-Api 'POST' 'call' $body)
-            }
+            $inst = Connect-Instance $serial
+            Handle-Response (Invoke-Api 'POST' 'call' $body)
+        }
             'command' {
-                if ($sub.Count -eq 0) {
-                    Exit-Contract 1 'BAD_ARG' 'mcadb command: 缺少指令文本' '例子：mcadb command "list"；不确定能发什么就先 mcadb help --json'
+                Invoke-CommandLike $sub 'mcadb command' $serial
+            }
+            'shell' {
+                Invoke-CommandLike $sub 'mcadb shell' $serial
+            }
+            'input' {
+                if ($sub.Count -lt 2) {
+                    Exit-Contract 1 'BAD_ARG' 'mcadb input: 需要动作与参数' '动作: tap x y / swipe x1 y1 x2 y2 [durationMs] / key KEY / text 文本'
                 }
-                $text = $sub -join ' '
-                if ([string]::IsNullOrWhiteSpace($text)) {
-                    Exit-Contract 1 'BAD_ARG' 'mcadb command: 指令文本为空' '例子：mcadb command "list"'
-                }
-                $body = '{"command":' + ($text | ConvertTo-Json -Compress) + '}'
+                $action = [string]$sub[0]
                 $inst = Connect-Instance $serial
-                Handle-Response (Invoke-Api 'POST' 'clientcommand' $body)
+                switch ($action) {
+                    'tap' {
+                        if ($sub.Count -lt 3 -or $sub[1] -notmatch '^-?\d+$' -or $sub[2] -notmatch '^-?\d+$') {
+                            Exit-Contract 1 'BAD_ARG' 'mcadb input tap: 需要整数坐标 x y' '例子：mcadb input tap 100 200'
+                        }
+                        $body = @{ x = [int]$sub[1]; y = [int]$sub[2] }
+                        Handle-Response (Invoke-Api 'POST' 'inputTap' ($body | ConvertTo-Json -Compress))
+                    }
+                    'swipe' {
+                        if ($sub.Count -lt 5 -or $sub[1] -notmatch '^-?\d+$' -or $sub[2] -notmatch '^-?\d+$' -or $sub[3] -notmatch '^-?\d+$' -or $sub[4] -notmatch '^-?\d+$') {
+                            Exit-Contract 1 'BAD_ARG' 'mcadb input swipe: 需要 x1 y1 x2 y2 [durationMs]' '例子：mcadb input swipe 10 20 100 200 300'
+                        }
+                        $duration = 300
+                        if ($sub.Count -ge 6) { $duration = [int]$sub[5] }
+                        $body = @{ x1 = [int]$sub[1]; y1 = [int]$sub[2]; x2 = [int]$sub[3]; y2 = [int]$sub[4]; durationMs = $duration }
+                        Handle-Response (Invoke-Api 'POST' 'inputSwipe' ($body | ConvertTo-Json -Compress))
+                    }
+                    'key' {
+                        $body = @{ key = [string]$sub[1] }
+                        Handle-Response (Invoke-Api 'POST' 'inputKey' ($body | ConvertTo-Json -Compress))
+                    }
+                    'text' {
+                        $body = @{ text = (($sub[1..($sub.Count - 1)]) -join ' ') }
+                        Handle-Response (Invoke-Api 'POST' 'inputText' ($body | ConvertTo-Json -Compress))
+                    }
+                    default {
+                        Exit-Contract 1 'BAD_ARG' "mcadb input: 未知动作 '$action'（支持 tap/swipe/key/text）" '例子：mcadb input tap 100 200'
+                    }
+                }
+            }
+            'push' {
+                if ($sub.Count -lt 2) {
+                    Exit-Contract 1 'BAD_ARG' 'mcadb push: 需要 <本地文件> <远端相对路径>' '例子：mcadb push ./local.txt data/a.txt'
+                }
+                $local = [string]$sub[0]
+                $remote = [string]$sub[1]
+                $localFull = Get-FullPath $local
+                if (-not $localFull -or -not (Test-Path -LiteralPath $localFull -PathType Leaf)) {
+                    Exit-Contract 1 'BAD_ARG' "mcadb push: 本地文件不存在: $local" '用绝对路径最稳，或先确认文件在'
+                }
+                $fi = Get-Item -LiteralPath $localFull
+                if ($fi.Length -gt 33554432) {
+                    Exit-Contract 1 'BUDGET_EXCEEDED' "mcadb push: 文件 $($fi.Length) 字节，超过单文件上限 32MB" '把大文件拆小，或分多次 push'
+                }
+                $inst = Connect-Instance $serial
+                $enc = [Uri]::EscapeDataString($remote)
+                $resp = Invoke-HttpRequest -Port ([int]$script:Port) -Method 'POST' -Path ((Get-Endpoint 'fsPush') + '?path=' + $enc) -BodyFile $localFull
+                if ($resp.ExitCode -ne 0) {
+                    Exit-Contract 2 'CANNOT_CONNECT' "mcadb: 连不上 $($resp.Url) (curl 退出码 $($resp.ExitCode))" '先跑 mcadb devices 确认实例在跑、端口对不对；没起就 mcadb launch --project .'
+                }
+                Handle-Response $resp.Text
+            }
+            'pull' {
+                if ($sub.Count -lt 1) {
+                    Exit-Contract 1 'BAD_ARG' 'mcadb pull: 需要 <远端相对路径> [本地路径]' '例子：mcadb pull logs/latest.log ./latest.log'
+                }
+                $remote = [string]$sub[0]
+                $local = $script:OutFile
+                if (-not $local -and $sub.Count -ge 2) { $local = [string]$sub[1] }
+                if (-not $local) {
+                    Exit-Contract 1 'BAD_ARG' 'mcadb pull: 需要本地输出路径或 -o' '例子：mcadb pull logs/latest.log ./latest.log'
+                }
+                $localFull = Get-FullPath $local
+                if (-not $localFull) {
+                    Exit-Contract 1 'BAD_ARG' "mcadb pull: 本地输出路径无效: $local" '写绝对路径最稳'
+                }
+                $parent = Split-Path -Parent $localFull
+                if ($parent -and -not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
+                $inst = Connect-Instance $serial
+                $enc = [Uri]::EscapeDataString($remote)
+                $resp = Invoke-HttpRequest -Port ([int]$script:Port) -Method 'GET' -Path ((Get-Endpoint 'fsPull') + '?path=' + $enc) -OutFile $localFull
+                if ($resp.ExitCode -ne 0) {
+                    Exit-Contract 2 'CANNOT_CONNECT' "mcadb: 连不上 $($resp.Url) (curl 退出码 $($resp.ExitCode))" '先跑 mcadb devices 确认实例在跑、端口对不对；没起就 mcadb launch --project .'
+                }
+                $bytes = [IO.File]::ReadAllBytes($localFull)
+                if ($bytes.Length -gt 0 -and $bytes[0] -eq 0x7B) {
+                    Handle-Response ([Text.Encoding]::UTF8.GetString($bytes))
+                }
+                if ($script:JsonMode) {
+                    Write-JsonOk ([ordered]@{ path = [IO.Path]::GetFullPath($localFull); bytes = $bytes.Length })
+                    exit 0
+                }
+                [Console]::Out.WriteLine("saved: $localFull ($($bytes.Length) bytes)")
+                exit 0
+            }
+            'logcat' {
+                $lines = 200
+                $j = 0
+                while ($j -lt $sub.Count) {
+                    $t = [string]$sub[$j]
+                    if ($t -eq '--lines') {
+                        $j++
+                        if ($j -ge $sub.Count -or $sub[$j] -notmatch '^-?\d+$') {
+                            Exit-Contract 1 'BAD_ARG' 'mcadb logcat: --lines 需要正整数' '例子：mcadb logcat --lines 300'
+                        }
+                        $lines = [int]$sub[$j]
+                    } elseif ($t -like '--lines=*') {
+                        if ($t.Substring(8) -notmatch '^-?\d+$') { Exit-Contract 1 'BAD_ARG' 'mcadb logcat: --lines 需要正整数' '例子：mcadb logcat --lines=300' }
+                        $lines = [int]$t.Substring(8)
+                    }
+                    $j++
+                }
+                $inst = Connect-Instance $serial
+                $resp = Invoke-HttpRequest -Port ([int]$script:Port) -Method 'GET' -Path ((Get-Endpoint 'logcat') + '?lines=' + $lines)
+                if ($resp.ExitCode -ne 0) {
+                    Exit-Contract 2 'CANNOT_CONNECT' "mcadb: 连不上 $($resp.Url) (curl 退出码 $($resp.ExitCode))" '先跑 mcadb devices 确认实例在跑、端口对不对；没起就 mcadb launch --project .'
+                }
+                Handle-Response $resp.Text
+            }
+            'screenrecord' {
+                $fps = 5
+                $seconds = 10
+                $j = 0
+                while ($j -lt $sub.Count) {
+                    $t = [string]$sub[$j]
+                    if ($t -eq '--fps') {
+                        $j++
+                        if ($j -ge $sub.Count -or $sub[$j] -notmatch '^-?\d+$') {
+                            Exit-Contract 1 'BAD_ARG' 'mcadb screenrecord: --fps 需要正整数（上限 10）' '例子：mcadb screenrecord --fps 5'
+                        }
+                        $fps = [int]$sub[$j]
+                    } elseif ($t -like '--fps=*') { $fps = [int]$t.Substring(6) }
+                    elseif ($t -eq '--seconds') {
+                        $j++
+                        if ($j -ge $sub.Count -or $sub[$j] -notmatch '^-?\d+$') {
+                            Exit-Contract 1 'BAD_ARG' 'mcadb screenrecord: --seconds 需要正整数（上限 30）' '例子：mcadb screenrecord --seconds 10'
+                        }
+                        $seconds = [int]$sub[$j]
+                    } elseif ($t -like '--seconds=*') { $seconds = [int]$t.Substring(10) }
+                    $j++
+                }
+                $body = @{ fps = $fps; seconds = $seconds }
+                if ($script:OutFile) { $body['outputDir'] = $script:OutFile }
+                $inst = Connect-Instance $serial
+                Handle-Response (Invoke-Api 'POST' 'screenRecord' ($body | ConvertTo-Json -Compress -Depth 30))
+            }
+            'forward' {
+                if ($sub.Count -eq 0 -or [string]$sub[0] -ne '--list') {
+                    Exit-Contract 1 'BAD_ARG' 'mcadb forward: 只支持 --list（列出可转发的实例端口）' '例子：mcadb forward --list；当前版本不做真实端口转发'
+                }
+                $list = @(Get-Instances)
+                if ($script:JsonMode) {
+                    $items = @()
+                    foreach ($e in $list) {
+                        $items += [ordered]@{ id = [string]$e.id; port = $e.port; side = [string]$e.side }
+                    }
+                    Write-JsonOk ([ordered]@{ count = $items.Count; forwards = $items })
+                    exit 0
+                }
+                if ($list.Count -eq 0) { [Console]::Out.WriteLine('没有运行中的实例'); exit 0 }
+                [Console]::Out.WriteLine(('{0,-24} {1,-6} {2}' -f 'ID', 'PORT', 'SIDE'))
+                foreach ($e in $list) { [Console]::Out.WriteLine(('{0,-24} {1,-6} {2}' -f $e.id, $e.port, $e.side)) }
+                exit 0
             }
             'control' {
                 $inst = Connect-Instance $serial
@@ -329,4 +483,17 @@ function Invoke-McadbMain([string[]]$Arguments) {
     } catch {
         Exit-Contract 2 'UNEXPECTED' "mcadb: $($_.Exception.Message)" '参数写法先看 mcadb help --json；连不上就先跑 mcadb devices，没起就 mcadb launch --project .'
     }
+}
+# command/shell 共用的请求体：两者都走 clientcommand POST。
+function Invoke-CommandLike([string[]]$Sub, [string]$Label, [string]$Serial) {
+    if ($Sub.Count -eq 0) {
+        Exit-Contract 1 'BAD_ARG' ($Label + ': 缺少指令文本') ('例子：' + $Label + ' "list"；不确定能发什么就先 mcadb help --json')
+    }
+    $text = $Sub -join ' '
+    if ([string]::IsNullOrWhiteSpace($text)) {
+        Exit-Contract 1 'BAD_ARG' ($Label + ': 指令文本为空') ('例子：' + $Label + ' "list"')
+    }
+    $body = '{"command":' + ($text | ConvertTo-Json -Compress) + '}'
+    $inst = Connect-Instance $Serial
+    Handle-Response (Invoke-Api 'POST' 'clientcommand' $body)
 }

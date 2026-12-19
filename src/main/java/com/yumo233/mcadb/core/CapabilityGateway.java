@@ -81,10 +81,12 @@ public final class CapabilityGateway {
 
     /** 构造超限错误包络，hint 说清楚函数名、实际值与上限。 */
     public static Map<String, Object> budgetExceeded(String function, long actual, long limit) {
+        String hint = "function " + function + " tried to touch " + actual
+                + " cells/entities but the per-call budget is " + limit;
         Map<String, Object> code = new LinkedHashMap<>();
         code.put("code", "BUDGET_EXCEEDED");
-        code.put("hint", "function " + function + " tried to touch " + actual
-                + " cells/entities but the per-call budget is " + limit);
+        code.put("message", hint);
+        code.put("hint", hint);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("ok", false);
         out.put("error", code);

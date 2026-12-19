@@ -6,6 +6,8 @@ import com.sun.net.httpserver.HttpServer;
 import com.yumo233.mcadb.AiScaffoldMod;
 import com.yumo233.mcadb.api.ScaffoldApi;
 import com.yumo233.mcadb.api.ScaffoldResult;
+import com.yumo233.mcadb.builtin.FileTransferFunctions;
+import com.yumo233.mcadb.core.FileTransfer;
 import com.yumo233.mcadb.core.FunctionRegistry;
 import com.yumo233.mcadb.core.ScaffoldScheduler;
 import com.yumo233.mcadb.core.ScaffoldServer;
@@ -14,6 +16,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.BindException;
 import java.net.InetAddress;
@@ -232,6 +236,21 @@ public final class HttpApiServer implements HttpHandler {
         }
 
         // ---------- 客户端控制层：全部是 client.* 函数的薄壳 ----------
+        if (path.equals("/api/fs/push")) {
+            requireMethod(exchange, method, "POST");
+            handleFilePush(exchange);
+            return;
+        }
+        if (path.equals("/api/fs/pull")) {
+            requireMethod(exchange, method, "GET");
+            handleFilePull(exchange);
+            return;
+        }
+        if (path.equals("/api/logcat")) {
+            requireMethod(exchange, method, "GET");
+            handleLogcat(exchange);
+            return;
+        }
         ClientRoute route = clientRoutes().get(path);
         if (route != null) {
             requireMethod(exchange, method, route.method());
@@ -444,6 +463,7 @@ public final class HttpApiServer implements HttpHandler {
             routes.put("/api/game/create", new ClientRoute("client.createWorld", "POST", false));
             routes.put("/api/game/leave", new ClientRoute("client.leaveWorld", "POST", false));
             routes.put("/api/clientcommand", new ClientRoute("client.command", "POST", false));
+            routes.put("/api/screen/record", new ClientRoute("client.screenRecord", "POST", false));
             CLIENT_ROUTES = Map.copyOf(routes);
         }
         return CLIENT_ROUTES;
@@ -520,6 +540,75 @@ public final class HttpApiServer implements HttpHandler {
     // ------------------------------------------------------------------
     // 读写
     // ------------------------------------------------------------------
+
+    /** POST /api/fs/push?path=...：原始 body 直接写进 run/ 下的相对路径。 */
+    private void handleFilePush(HttpExchange exchange) throws IOException {
+        Object raw = queryParams(exchange.getRequestURI()).get("path");
+        String rel = raw == null ? null : String.valueOf(raw);
+        if (rel == null || rel.isBlank()) {
+            sendJson(exchange, 200, FunctionRegistry.error("INVALID_ARGS", "missing field: path",
+                    "先跑 mcadb help --json 看 push 的参数"));
+            return;
+        }
+        byte[] bytes;
+        try {
+            bytes = readRawBody(exchange, (int) FileTransfer.MAX_FILE_BYTES);
+        } catch (IllegalArgumentException tooLarge) {
+            sendJson(exchange, 200, FunctionRegistry.error(tooLarge.getMessage()));
+            return;
+        }
+        sendJson(exchange, 200, FileTransfer.push(FileTransferFunctions.runRoot(), rel, bytes));
+    }
+
+    /** GET /api/fs/pull?path=...：把 run/ 下的文件按原始字节回传。 */
+    private void handleFilePull(HttpExchange exchange) throws IOException {
+        Object raw = queryParams(exchange.getRequestURI()).get("path");
+        String rel = raw == null ? null : String.valueOf(raw);
+        if (rel == null || rel.isBlank()) {
+            sendJson(exchange, 200, FunctionRegistry.error("INVALID_ARGS", "missing field: path",
+                    "先跑 mcadb help --json 看 pull 的参数"));
+            return;
+        }
+        Object result = FileTransfer.pull(FileTransferFunctions.runRoot(), rel);
+        if (result instanceof ScaffoldResult.Binary binary) {
+            sendBytes(exchange, 200, binary.mime(), binary.data());
+            return;
+        }
+        sendJson(exchange, 200, result);
+    }
+
+    /** GET /api/logcat?lines=...：读取 run/logs/latest.log 的末尾 N 行。 */
+    private void handleLogcat(HttpExchange exchange) throws IOException {
+        Object raw = queryParams(exchange.getRequestURI()).get("lines");
+        int lines = 200;
+        if (raw != null && !String.valueOf(raw).isBlank()) {
+            try {
+                lines = Integer.parseInt(String.valueOf(raw).trim());
+            } catch (NumberFormatException bad) {
+                sendJson(exchange, 200, FunctionRegistry.error("INVALID_ARGS",
+                        "lines must be an integer, got " + raw, "先跑 mcadb help --json 看 logcat 的参数"));
+                return;
+            }
+        }
+        sendJson(exchange, 200, FileTransfer.logcat(FileTransferFunctions.runRoot(), lines));
+    }
+
+    /** 读原始请求体（文件上传用），超过 maxBytes 抛 IllegalArgumentException。 */
+    private static byte[] readRawBody(HttpExchange exchange, int maxBytes) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        try (InputStream in = exchange.getRequestBody()) {
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                if (out.size() + read > maxBytes) {
+                    throw new IllegalArgumentException(
+                            "file too large: over " + maxBytes + " bytes (single-file limit)");
+                }
+                out.write(buffer, 0, read);
+            }
+        }
+        return out.toByteArray();
+    }
 
     private static String readBody(HttpExchange exchange) throws IOException {
         long declared = -1;

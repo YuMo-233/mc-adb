@@ -1,6 +1,7 @@
 package com.yumo233.mcadb;
 
 import com.yumo233.mcadb.builtin.DiscoveryFunctions;
+import com.yumo233.mcadb.builtin.FileTransferFunctions;
 import com.yumo233.mcadb.builtin.ServerFunctions;
 import com.yumo233.mcadb.builtin.WorldFunctions;
 import com.yumo233.mcadb.command.ScaffoldCommand;
@@ -76,6 +77,7 @@ public final class AiScaffoldMod {
         WorldFunctions.registerAll(registry);
         ServerFunctions.registerAll(registry);
         DiscoveryFunctions.registerAll(registry);
+        FileTransferFunctions.registerAll(registry);
         LOGGER.info("mc-adb 内置函数注册完成，共 {} 个", registry.size() - before);
     }
 

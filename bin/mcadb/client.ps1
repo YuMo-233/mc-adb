@@ -159,7 +159,7 @@ function Invoke-Launch([string[]]$Arguments) {
         Start-Sleep -Seconds 3
     }
     if (-not $ready) {
-        Exit-Contract 5 'DEVICE_NOT_READY' "client did not become ready in ${readyTimeout}s, see run/mcadb-launch.log" '看 <project>/run/mcadb-launch.err.log 里的报错；端口被占就换 --port；token 不一致就清 run/config/mcadb-common.toml 的 token'
+        Exit-Contract 5 'LAUNCH_TIMEOUT' "client did not become ready in ${readyTimeout}s, see run/mcadb-launch.log" '看 <project>/run/mcadb-launch.err.log 里的报错；端口被占就换 --port；token 不一致就清 run/config/mcadb-common.toml 的 token'
     }
 
     # ---- 7) 从注册表找这条实例，写启动记录
@@ -171,7 +171,7 @@ function Invoke-Launch([string[]]$Arguments) {
         Start-Sleep -Seconds 1
     }
     if (-not $hit) {
-        Exit-Contract 5 'DEVICE_NOT_REGISTERED' "client is healthy on port $port but did not register in instances.json" '看 <project>/run/mcadb-launch.err.log；注册表在 %APPDATA%\mcadb\instances.json（或 $env:MCADB_HOME）'
+        Exit-Contract 2 'DEVICE_NOT_REGISTERED' "client is healthy on port $port but did not register in instances.json" '看 <project>/run/mcadb-launch.err.log；注册表在 %APPDATA%\mcadb\instances.json（或 $env:MCADB_HOME）'
     }
     $clientPid = 0
     [void][int]::TryParse([string]$hit.pid, [ref]$clientPid)

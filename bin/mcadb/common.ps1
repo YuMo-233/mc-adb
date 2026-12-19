@@ -25,6 +25,14 @@ $script:Endpoints = [ordered]@{
     shot          = '/api/screen/shot'
     ui            = '/api/screen/ui'
     control       = '/api/control'
+    inputTap      = '/api/input/tap'
+    inputSwipe    = '/api/input/swipe'
+    inputKey      = '/api/input/key'
+    inputText     = '/api/input/text'
+    fsPush        = '/api/fs/push'
+    fsPull        = '/api/fs/pull'
+    logcat        = '/api/logcat'
+    screenRecord  = '/api/screen/record'
 }
 
 $script:HttpHost = '127.0.0.1'
@@ -149,13 +157,16 @@ function Invoke-HttpRequest {
         [string]$Path,
         [string]$BodyJson,
         [string]$OutFile,
+        [string]$BodyFile,
         [int]$TimeoutSec = 30
     )
     $url = (Get-BaseUrl $Port) + $Path
     $curlArgs = @('-s', '-S', '--max-time', [string]$TimeoutSec)
     if ($script:Token) { $curlArgs += @('-H', ("X-Scaffold-Token: $($script:Token)")) }
     $tmp = $null
-    if ($BodyJson) {
+    if ($BodyFile) {
+        $curlArgs += @('-H', 'Content-Type: application/octet-stream', '--data-binary', "@$BodyFile")
+    } elseif ($BodyJson) {
         $tmp = [IO.Path]::GetTempFileName()
         [IO.File]::WriteAllText($tmp, $BodyJson, (New-Object Text.UTF8Encoding($false)))
         $curlArgs += @('-H', 'Content-Type: application/json', '--data-binary', "@$tmp")
@@ -170,8 +181,8 @@ function Invoke-HttpRequest {
     return [pscustomobject]@{ Url = $url; ExitCode = $r.ExitCode; Text = $r.Text }
 }
 
-function Invoke-Api([string]$Method, [string]$EndpointName, [string]$BodyJson, [string]$OutFile) {
-    $r = Invoke-HttpRequest -Port $script:Port -Method $Method -Path (Get-Endpoint $EndpointName) -BodyJson $BodyJson -OutFile $OutFile
+function Invoke-Api([string]$Method, [string]$EndpointName, [string]$BodyJson, [string]$OutFile, [string]$BodyFile) {
+    $r = Invoke-HttpRequest -Port $script:Port -Method $Method -Path (Get-Endpoint $EndpointName) -BodyJson $BodyJson -OutFile $OutFile -BodyFile $BodyFile
     if ($r.ExitCode -ne 0) {
         Err "mcadb: 连不上 $($r.Url) (curl 退出码 $($r.ExitCode))"
         Exit-Contract 2 'CANNOT_CONNECT' "mcadb: 连不上 $($r.Url) (curl 退出码 $($r.ExitCode))" '先跑 mcadb devices 确认实例在跑、端口对不对；没起就 mcadb launch --project .，起不来看 <project>/run/mcadb-launch.log'
@@ -194,7 +205,19 @@ function Handle-Response([string]$raw) {
             if ($obj.PSObject.Properties.Name -contains 'ok' -and $obj.ok -eq $false) {
                 $msg = '服务端返回 ok:false'
                 if ($obj.PSObject.Properties.Name -contains 'error') { $msg = "服务端返回 ok:false：$($obj.error)" }
-                Write-JsonError 'SERVER_ERROR' $msg '先看 mcadb functions --json 确认函数名与参数，再看 <project>/run/mcadb-launch.log 的服务端记录'
+                # 服务端错误体可能是字符串（老），也可能是 {code,message,hint} 对象（新）。
+                $err = $obj.error
+                $code = 'SERVER_ERROR'
+                $message = $msg
+                $hint = '先看 mcadb functions --json 确认函数名与参数，再看 <project>/run/mcadb-launch.log 的服务端记录'
+                if ($null -ne $err -and $err.PSObject.Properties.Name -contains 'code') {
+                    if ($err.PSObject.Properties.Name -contains 'code') { $code = [string]$err.code }
+                    if ($err.PSObject.Properties.Name -contains 'message') { $message = [string]$err.message }
+                    if ($err.PSObject.Properties.Name -contains 'hint') { $hint = [string]$err.hint }
+                } elseif ($null -ne $err) {
+                    $message = "服务端返回 ok:false：$($err)"
+                }
+                Write-JsonError $code $message $hint
                 exit 3
             }
             Write-JsonOk $obj

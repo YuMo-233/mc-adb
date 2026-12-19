@@ -86,7 +86,7 @@ function Show-LaunchHelp {
     $lines += '  判断「我这台是不是最新」只能比 md5（见 docs/mod-jar-distribution.md）。'
     $lines += ''
     $lines += '退出码: 0 成功 / 1 参数错误或找不到项目（含 --sync-jar 失败、自动补/覆盖 jar 失败） /'
-    $lines += '        5 客户端没就绪'
+    $lines += '        2 连不上或客户端已健康但没注册 / 5 客户端启动超时（5 只保留给 launch 超时）'
     $lines += '启动记录: <project>/run/.mcadb-launch.json（stop 据此精确 PID 收尾）'
     foreach ($l in $lines) { [Console]::Out.WriteLine($l) }
 }

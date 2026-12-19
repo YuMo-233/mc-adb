@@ -22,11 +22,17 @@ $script:Pending = $null
 $McadbCmd = Join-Path (Split-Path $PSScriptRoot -Parent) 'mcadb.cmd'
 function Serve-Once($Ctx) {
     try {
+        # 把请求体读干净：push 这类带文件体的 POST，不排空会让 curl 撞到断开的管道
+        if ($Ctx.Request.HasEntityBody) {
+            $drain = New-Object IO.StreamReader($Ctx.Request.InputStream, [Text.Encoding]::UTF8)
+            $null = $drain.ReadToEnd()
+            $drain.Close()
+        }
         $path = $Ctx.Request.Url.AbsolutePath
         if ($path -eq '/api/health') {
             $body = '{"ok":true,"version":"1.0.0","port":' + $fakePort + '}'
         } else {
-            $body = '{"ok":false,"error":"fake server refused"}'
+            $body = '{"ok":false,"error":{"code":"FAKE","message":"fake server refused","hint":"测试用提示"}}'
         }
         $buf = [Text.Encoding]::UTF8.GetBytes($body)
         $Ctx.Response.ContentType = 'application/json'
@@ -153,6 +159,41 @@ $r = Run-McadbServed @('status','--json','-s','contract-false-1')
 Assert-Envelope $r 'status(ok:false)'
 Assert-Check ($r.Ec -eq 3) 'status(ok:false) 退出码 3'
 Assert-Check ($r.Json.ok -eq $false) 'status(ok:false) ok=false'
+$err = $r.Json.error
+Assert-Check ($null -ne $err -and $null -ne $err.PSObject.Properties['code'] -and $err.code -eq 'FAKE') 'status(ok:false) 透传服务端 error.code'
+Assert-Check ($null -ne $err -and $null -ne $err.PSObject.Properties['message'] -and $err.message -eq 'fake server refused') 'status(ok:false) 透传服务端 error.message'
+Assert-Check ($null -ne $err -and $null -ne $err.PSObject.Properties['hint'] -and -not [string]::IsNullOrWhiteSpace([string]$err.hint)) 'status(ok:false) 透传服务端 error.hint'
+
+Write-Host '== 契约 1/2/3: 新动词打到假服务端时的错误信封透传'
+$r = Run-McadbServed @('shell','echo hi','--json','-s','contract-false-1')
+Assert-Envelope $r 'shell(ok:false)'
+Assert-Check ($r.Ec -eq 3) 'shell(ok:false) 退出码 3'
+Assert-Check ($r.Json.error.code -eq 'FAKE') 'shell(ok:false) error.code=FAKE'
+$r = Run-McadbServed @('input','tap','1','2','--json','-s','contract-false-1')
+Assert-Envelope $r 'input tap(ok:false)'
+Assert-Check ($r.Ec -eq 3 -and $r.Json.error.code -eq 'FAKE') 'input tap(ok:false) 退出码 3 且 code=FAKE'
+$r = Run-McadbServed @('input','tap','abc','2','--json','-s','contract-false-1')
+Assert-Envelope $r 'input tap(坏坐标)'
+Assert-Check ($r.Ec -eq 1 -and $r.Json.error.code -eq 'BAD_ARG') 'input tap 坏坐标 退出码 1 且 code=BAD_ARG'
+$r = Run-McadbServed @('logcat','--lines','50','--json','-s','contract-false-1')
+Assert-Envelope $r 'logcat(ok:false)'
+Assert-Check ($r.Ec -eq 3 -and $r.Json.error.code -eq 'FAKE') 'logcat(ok:false) 退出码 3 且 code=FAKE'
+$r = Run-McadbServed @('screenrecord','--fps','2','--seconds','1','--json','-s','contract-false-1')
+Assert-Envelope $r 'screenrecord(ok:false)'
+Assert-Check ($r.Ec -eq 3 -and $r.Json.error.code -eq 'FAKE') 'screenrecord(ok:false) 退出码 3 且 code=FAKE'
+$pushFile = Join-Path $ContractHome 'push-fixture.bin'
+[IO.File]::WriteAllBytes($pushFile, [byte[]](1..32))
+$r = Run-McadbServed @('push',$pushFile,'data/fixture.bin','--json','-s','contract-false-1')
+Assert-Envelope $r 'push(ok:false)'
+Assert-Check ($r.Ec -eq 3 -and $r.Json.error.code -eq 'FAKE') 'push(ok:false) 退出码 3 且 code=FAKE'
+$pullOut = Join-Path $ContractHome 'pulled.bin'
+$r = Run-McadbServed @('pull','data/fixture.bin','-o',$pullOut,'--json','-s','contract-false-1')
+Assert-Envelope $r 'pull(ok:false)'
+Assert-Check ($r.Ec -eq 3 -and $r.Json.error.code -eq 'FAKE') 'pull(ok:false) 退出码 3 且 code=FAKE'
+$r = Run-Mcadb @('forward','--list','--json')
+Assert-Envelope $r 'forward --list'
+Assert-Check ($r.Ec -eq 0 -and $r.Json.ok -eq $true) 'forward --list 退出码 0 且 ok=true'
+Assert-Check (@($r.Json.data.forwards).Count -ge 1) 'forward --list 至少列出一条'
 
 Write-Host '== 契约 4: version --json'
 $r = Run-McadbServed @('version','--json','-s','contract-false-1')

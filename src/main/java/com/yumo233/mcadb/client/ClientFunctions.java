@@ -73,6 +73,9 @@ public final class ClientFunctions {
                     out.putAll(AiControl.snapshot());
                     return out;
                 });
+        registered += register("client.screenRecord", "录屏：按 fps 采样截图落盘到 run/mcadb-frames-<ts>/，写 manifest.json（fps≤10，时长≤30s）",
+                List.of(Param.intParam("fps", 5), Param.intParam("seconds", 10), Param.stringParam("outputDir", "")),
+                args -> ScreenRecorder.record(intOf(args, "fps"), intOf(args, "seconds"), (String) args.get("outputDir")));
         registered += register("client.command", "直通执行一条指令：客户端指令优先，否则交给服务端（对应 spec §4.4）",
                 List.of(Param.stringParam("command")),
                 args -> ClientCommands.run(String.valueOf(args.get("command"))));

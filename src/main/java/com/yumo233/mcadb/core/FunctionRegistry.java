@@ -323,12 +323,80 @@ public final class FunctionRegistry {
         return out;
     }
 
-    /** 统一的失败响应体。 */
+    /**
+     * 统一的失败响应体（老入口，保留兼容）。失败信封改成
+     * {@code {"ok":false,"error":{"code":...,"message":...,"hint":...}}}：code 由消息
+     * 文本稳定推导出来，hint 给「下一步该跑什么」。
+     */
     public static Map<String, Object> error(String message) {
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("ok", false);
-        map.put("error", message == null ? "unknown error" : message);
-        return map;
+        String text = message == null || message.isBlank() ? "unknown error" : message;
+        String code = errorCode(text);
+        return error(code, text, defaultHintFor(code));
+    }
+
+    /** 带稳定 code / message / hint 的失败信封。 */
+    public static Map<String, Object> error(String code, String message, String hint) {
+        Map<String, Object> err = new LinkedHashMap<>();
+        err.put("code", code == null || code.isBlank() ? "INTERNAL_ERROR" : code);
+        err.put("message", message == null || message.isBlank() ? "unknown error" : message);
+        err.put("hint", hint == null || hint.isBlank() ? defaultHintFor(code) : hint);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", false);
+        out.put("error", err);
+        return out;
+    }
+
+    /** 带稳定 code，hint 走默认值。 */
+    public static Map<String, Object> error(String code, String message) {
+        return error(code, message, null);
+    }
+
+    /**
+     * 把失败消息映射成稳定 code（同一类消息永远得到同一 code，方便 CLI 与测试认）。
+     */
+    public static String errorCode(String message) {
+        String m = message == null ? "" : message.toLowerCase(java.util.Locale.ROOT);
+        if (m.startsWith("no such function")) return "UNKNOWN_FUNCTION";
+        if (m.startsWith("invalid function name")) return "INVALID_ARGS";
+        if (m.startsWith("missing required param")) return "INVALID_ARGS";
+        if (m.startsWith("param ")) return "INVALID_ARGS";
+        if (m.startsWith("request body too large") || m.startsWith("file too large") || m.startsWith("too large")) {
+            return "BUDGET_EXCEEDED";
+        }
+        if (m.startsWith("forbidden")) return "FORBIDDEN";
+        if (m.startsWith("method not allowed")) return "METHOD_NOT_ALLOWED";
+        if (m.startsWith("no such endpoint") || m.startsWith("no route") || m.startsWith("not found")) {
+            return "NOT_FOUND";
+        }
+        if (m.startsWith("no such schedule")) return "NOT_FOUND";
+        if (m.startsWith("no world loaded")) return "NOT_SUPPORTED";
+        if (m.startsWith("client-scope")) return "NOT_SUPPORTED";
+        if (m.startsWith("timeout") || m.contains("timed out")) return "TIMEOUT";
+        if (m.startsWith("budget")) return "BUDGET_EXCEEDED";
+        if (m.startsWith("no such registry")) return "INVALID_ARGS";
+        if (m.startsWith("no such player") || m.startsWith("unknown entity")) return "INVALID_ARGS";
+        if (m.startsWith("request body") || m.startsWith("bad request") || m.startsWith("body")) return "BAD_REQUEST";
+        if (m.contains("must be") || m.contains("too large") || m.contains("invalid") || m.contains("is empty")) {
+            return "INVALID_ARGS";
+        }
+        if (m.contains("not loaded") || m.contains("no world")) return "NOT_SUPPORTED";
+        return "INTERNAL_ERROR";
+    }
+
+    /** 稳定 code 对应的默认 hint（下一步该跑什么）。 */
+    public static String defaultHintFor(String code) {
+        if (code == null) return "看 <project>/run/mcadb-launch.log 的服务端记录";
+        switch (code) {
+            case "UNKNOWN_FUNCTION": return "先跑 mcadb functions --json 看可用函数名";
+            case "INVALID_ARGS": return "先跑 mcadb functions --json 看参数名与类型";
+            case "BUDGET_EXCEEDED": return "把一次操作拆小，或分多次调用";
+            case "NOT_SUPPORTED": return "先 mcadb launch 起一个客户端，再试（客户端能力专用）";
+            case "TIMEOUT": return "调大超时或重试；一直超时就看 <project>/run/mcadb-launch.log";
+            case "FORBIDDEN": return "检查 token：-t/--token 或 MCADB_TOKEN 要和 run/config/mcadb-common.toml 一致";
+            case "METHOD_NOT_ALLOWED": return "换用文档里写的 HTTP 方法（GET/POST）";
+            case "NOT_FOUND": return "检查请求路径拼写";
+            default: return "看 <project>/run/mcadb-launch.log 的服务端记录";
+        }
     }
 
     /** 从异常里抽出可读消息；空消息回落到类名。 */
