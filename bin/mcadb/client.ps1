@@ -159,7 +159,7 @@ function Invoke-Launch([string[]]$Arguments) {
         Start-Sleep -Seconds 3
     }
     if (-not $ready) {
-        Exit-Contract 5 'DEVICE_NOT_READY' "client did not become ready in ${readyTimeout}s, see run/mcadb-launch.log" '看 <project>/run/mcadb-launch.err.log 里的报错；端口被占就换 --port；token 不一致就清 run/config/mcadb-common.toml 的 token'
+        Exit-Contract 2 'LAUNCH_TIMEOUT' "client did not become ready in ${readyTimeout}s, see run/mcadb-launch.log" '看 <project>/run/mcadb-launch.err.log 里的报错；端口被占就换 --port；token 不一致就清 run/config/mcadb-common.toml 的 token'
     }
 
     # ---- 7) 从注册表找这条实例，写启动记录
