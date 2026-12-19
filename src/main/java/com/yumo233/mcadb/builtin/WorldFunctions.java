@@ -17,6 +17,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
@@ -28,6 +29,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * {@code mc.*} 内置函数：读方块 / 写方块 / 批量填充 / 查实体 / 查玩家 / 传送。
@@ -95,6 +97,41 @@ public final class WorldFunctions {
                     out.put("restored", restored);
                     return out;
                 });
+
+        ScaffoldApi.registerBuiltin("mc.setBlocks", "把一个长方体区域整体填成同一种方块（最多 32768 格），可选 undoKey 回滚",
+                List.of(Param.intParam("x1"), Param.intParam("y1"), Param.intParam("z1"),
+                        Param.intParam("x2"), Param.intParam("y2"), Param.intParam("z2"),
+                        Param.stringParam("block"), Param.stringParam("undoKey", null)),
+                args -> setBlocks((Integer) args.get("x1"), (Integer) args.get("y1"), (Integer) args.get("z1"),
+                        (Integer) args.get("x2"), (Integer) args.get("y2"), (Integer) args.get("z2"),
+                        (String) args.get("block"), (String) args.get("undoKey")));
+
+        ScaffoldApi.registerBuiltin("mc.replace", "把一个长方体区域内某种方块批量替换成另一种（最多 65536 格），可选 undoKey 回滚",
+                List.of(Param.intParam("x1"), Param.intParam("y1"), Param.intParam("z1"),
+                        Param.intParam("x2"), Param.intParam("y2"), Param.intParam("z2"),
+                        Param.stringParam("fromBlock"), Param.stringParam("toBlock"),
+                        Param.stringParam("undoKey", null)),
+                args -> replace((Integer) args.get("x1"), (Integer) args.get("y1"), (Integer) args.get("z1"),
+                        (Integer) args.get("x2"), (Integer) args.get("y2"), (Integer) args.get("z2"),
+                        (String) args.get("fromBlock"), (String) args.get("toBlock"),
+                        (String) args.get("undoKey")));
+
+        ScaffoldApi.registerBuiltin("mc.clone", "把一个长方体区域复制到目标角（源与目标同尺寸，最多 32768 格），可选 undoKey 回滚",
+                List.of(Param.intParam("x1"), Param.intParam("y1"), Param.intParam("z1"),
+                        Param.intParam("x2"), Param.intParam("y2"), Param.intParam("z2"),
+                        Param.intParam("toX"), Param.intParam("toY"), Param.intParam("toZ"),
+                        Param.stringParam("undoKey", null)),
+                args -> clone((Integer) args.get("x1"), (Integer) args.get("y1"), (Integer) args.get("z1"),
+                        (Integer) args.get("x2"), (Integer) args.get("y2"), (Integer) args.get("z2"),
+                        (Integer) args.get("toX"), (Integer) args.get("toY"), (Integer) args.get("toZ"),
+                        (String) args.get("undoKey")));
+
+        ScaffoldApi.registerBuiltin("mc.spawnEntity", "在某个坐标生成若干实体（最多 64 个），可选 undoKey 回滚",
+                List.of(Param.stringParam("entityId"), Param.intParam("x"), Param.intParam("y"), Param.intParam("z"),
+                        Param.intParam("count", 1), Param.stringParam("undoKey", null)),
+                args -> spawnEntity((String) args.get("entityId"), (Integer) args.get("x"),
+                        (Integer) args.get("y"), (Integer) args.get("z"), (Integer) args.get("count"),
+                        (String) args.get("undoKey")));
     }
 
     // ------------------------------------------------------------------
@@ -185,6 +222,202 @@ public final class WorldFunctions {
         return out;
     }
 
+    /** mc.setBlocks：长方体整体填一种方块，预算 32768 格，带可选回滚。 */
+    private static Object setBlocks(int x1, int y1, int z1, int x2, int y2, int z2, String blockId, String undoKey) {
+        ServerLevel level = ScaffoldServer.requireLevel();
+        if (level == null) {
+            return FunctionRegistry.error("no world loaded");
+        }
+        int minX = Math.min(x1, x2);
+        int minY = Math.min(y1, y2);
+        int minZ = Math.min(z1, z2);
+        int maxX = Math.max(x1, x2);
+        int maxY = Math.max(y1, y2);
+        int maxZ = Math.max(z1, z2);
+        long volume = (long) (maxX - minX + 1) * (maxY - minY + 1) * (maxZ - minZ + 1);
+        Map<String, Object> budget = CapabilityGateway.checkBudget("mc.setBlocks", volume);
+        if (budget != null) {
+            return budget;
+        }
+        BlockState newState;
+        try {
+            newState = parseBlockState(level, blockId);
+        } catch (Exception e) {
+            return FunctionRegistry.error("invalid block: " + e.getMessage());
+        }
+        int changed = 0;
+        for (int x = minX; x <= maxX; x++) {
+            for (int y = minY; y <= maxY; y++) {
+                for (int z = minZ; z <= maxZ; z++) {
+                    BlockPos at = new BlockPos(x, y, z);
+                    if (!level.isLoaded(at)) {
+                        continue;
+                    }
+                    BlockState old = level.getBlockState(at);
+                    if (level.setBlock(at, newState, 3)) {
+                        changed++;
+                        if (undoKey != null) {
+                            CapabilityGateway.instance().recordUndo(undoKey,
+                                () -> level.setBlock(at, old, 3));
+                        }
+                    }
+                }
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", true);
+        out.put("changed", changed);
+        return out;
+    }
+
+    /** mc.replace：长方体区域内按方块类型批量替换，预算 65536 格，带可选回滚。 */
+    private static Object replace(int x1, int y1, int z1, int x2, int y2, int z2,
+                                 String fromBlockId, String toBlockId, String undoKey) {
+        ServerLevel level = ScaffoldServer.requireLevel();
+        if (level == null) {
+            return FunctionRegistry.error("no world loaded");
+        }
+        int minX = Math.min(x1, x2);
+        int minY = Math.min(y1, y2);
+        int minZ = Math.min(z1, z2);
+        int maxX = Math.max(x1, x2);
+        int maxY = Math.max(y1, y2);
+        int maxZ = Math.max(z1, z2);
+        long volume = (long) (maxX - minX + 1) * (maxY - minY + 1) * (maxZ - minZ + 1);
+        Map<String, Object> budget = CapabilityGateway.checkBudget("mc.replace", volume);
+        if (budget != null) {
+            return budget;
+        }
+        BlockState fromState;
+        try {
+            fromState = parseBlockState(level, fromBlockId);
+        } catch (Exception e) {
+            return FunctionRegistry.error("invalid from block: " + e.getMessage());
+        }
+        BlockState toState;
+        try {
+            toState = parseBlockState(level, toBlockId);
+        } catch (Exception e) {
+            return FunctionRegistry.error("invalid to block: " + e.getMessage());
+        }
+        int changed = 0;
+        for (int x = minX; x <= maxX; x++) {
+            for (int y = minY; y <= maxY; y++) {
+                for (int z = minZ; z <= maxZ; z++) {
+                    BlockPos at = new BlockPos(x, y, z);
+                    if (!level.isLoaded(at)) {
+                        continue;
+                    }
+                    BlockState old = level.getBlockState(at);
+                    if (!old.getBlock().equals(fromState.getBlock())) {
+                        continue;
+                    }
+                    if (level.setBlock(at, toState, 3)) {
+                        changed++;
+                        if (undoKey != null) {
+                            CapabilityGateway.instance().recordUndo(undoKey,
+                                () -> level.setBlock(at, old, 3));
+                        }
+                    }
+                }
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", true);
+        out.put("changed", changed);
+        return out;
+    }
+
+    /** mc.clone：长方体复制到目标角（源与目标同尺寸），预算 32768 格，带可选回滚。 */
+    private static Object clone(int x1, int y1, int z1, int x2, int y2, int z2,
+                               int toX, int toY, int toZ, String undoKey) {
+        ServerLevel level = ScaffoldServer.requireLevel();
+        if (level == null) {
+            return FunctionRegistry.error("no world loaded");
+        }
+        int minX = Math.min(x1, x2);
+        int minY = Math.min(y1, y2);
+        int minZ = Math.min(z1, z2);
+        int maxX = Math.max(x1, x2);
+        int maxY = Math.max(y1, y2);
+        int maxZ = Math.max(z1, z2);
+        long volume = (long) (maxX - minX + 1) * (maxY - minY + 1) * (maxZ - minZ + 1);
+        Map<String, Object> budget = CapabilityGateway.checkBudget("mc.clone", volume);
+        if (budget != null) {
+            return budget;
+        }
+        int dx = toX - minX;
+        int dy = toY - minY;
+        int dz = toZ - minZ;
+        int changed = 0;
+        for (int x = minX; x <= maxX; x++) {
+            for (int y = minY; y <= maxY; y++) {
+                for (int z = minZ; z <= maxZ; z++) {
+                    BlockPos src = new BlockPos(x, y, z);
+                    BlockPos dst = new BlockPos(x + dx, y + dy, z + dz);
+                    if (!level.isLoaded(src) || !level.isLoaded(dst)) {
+                        continue;
+                    }
+                    BlockState old = level.getBlockState(dst);
+                    BlockState source = level.getBlockState(src);
+                    if (level.setBlock(dst, source, 3)) {
+                        changed++;
+                        if (undoKey != null) {
+                            CapabilityGateway.instance().recordUndo(undoKey,
+                                () -> level.setBlock(dst, old, 3));
+                        }
+                    }
+                }
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", true);
+        out.put("changed", changed);
+        return out;
+    }
+
+    /** mc.spawnEntity：坐标生成 count 个实体，预算 64 个，带可选回滚。 */
+    private static Object spawnEntity(String entityId, int x, int y, int z, int count, String undoKey) {
+        ServerLevel level = ScaffoldServer.requireLevel();
+        if (level == null) {
+            return FunctionRegistry.error("no world loaded");
+        }
+        if (entityId == null || entityId.isBlank()) {
+            return FunctionRegistry.error("entity id is empty");
+        }
+        if (count < 0) {
+            return FunctionRegistry.error("count must be >= 0, got " + count);
+        }
+        Map<String, Object> budget = CapabilityGateway.checkBudget("mc.spawnEntity", count);
+        if (budget != null) {
+            return budget;
+        }
+        Optional<EntityType<?>> resolved = EntityType.byString(entityId.trim());
+        if (resolved.isEmpty()) {
+            return FunctionRegistry.error("unknown entity: " + entityId);
+        }
+        BlockPos pos = new BlockPos(x, y, z);
+        if (!level.isLoaded(pos)) {
+            return FunctionRegistry.error("chunk not loaded at " + x + "," + y + "," + z);
+        }
+        EntityType<?> type = resolved.get();
+        int spawned = 0;
+        for (int i = 0; i < count; i++) {
+            Entity entity = type.spawn(level, pos, MobSpawnType.COMMAND);
+            if (entity == null) {
+                break;
+            }
+            spawned++;
+            if (undoKey != null) {
+                Entity removed = entity;
+                CapabilityGateway.instance().recordUndo(undoKey, removed::discard);
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", true);
+        out.put("spawned", spawned);
+        return out;
+    }
     private static Object getEntities(int x, int y, int z, double radius, String type) {
         ServerLevel level = ScaffoldServer.requireLevel();
         if (level == null) {
