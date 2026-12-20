@@ -64,6 +64,8 @@ jobs:
       # 测试范围裁剪（交付三）：scope-tests.ps1 读 git diff 决定 full/partial/skip，
       # 规则写死在脚本注释里：碰公共基础层→full；只改普通包→只跑该包 *Test；
       # 纯版本号改动→skip（简化：不查上一轮同提交 CI 是否绿）。解析不确定一律回落 full。
+      # 注意：skip 分支不查询「上一轮同提交 CI 是否绿」——纯版本号改动一律直接跳，
+      # 该简化已按任务口径写进 scope-tests.ps1 注释与本提交。
       # 用 pwsh（ubuntu runner 自带）跑纯 PowerShell 脚本，不起 JVM。
       - name: Scope tests
         id: scope
