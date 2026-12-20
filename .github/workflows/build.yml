@@ -70,6 +70,16 @@ jobs:
           # jar 只是给下游取体积/内容用的中间产物，7 天足够；不要占满 artifact 配额。
           retention-days: 7
 
+      # 测试报告：build/reports/tests（JUnit XML + HTML）。红了才需要看，
+      # 所以 if-no-files-found 用 warn 而不是 error；同样 7 天清理。
+      - name: 上传测试报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcadb-test-reports
+          path: build/reports/tests
+          if-no-files-found: warn
+          retention-days: 7
   windows-selftest:
     runs-on: windows-latest
     steps:
@@ -93,3 +103,7 @@ jobs:
       - name: mcadb module selftest
         run: powershell -NoProfile -ExecutionPolicy Bypass -File bin/mcadb/selftest.ps1
 
+      # P0 动词语义黄金表：逐条断言 --json 信封 / 退出码 / error.code / hint，以及不支持动词指向替代做法。
+      # 假实例 + 假 HTTP 端点，不起任何 JVM。最后一行是 GOLDEN OK: <n> checks。
+      - name: mcadb golden semantics selftest
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File bin/mcadb/golden-semantics.ps1
