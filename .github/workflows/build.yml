@@ -31,10 +31,13 @@ jobs:
       - name: 去掉本机专用的 org.gradle.java.home
         run: sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
 
-      # 单测（含 HTTP API 那组）在这里真跑。
+      # 单测在这里真跑：src/test/java 下共 9 个 JUnit 类（见下面 echo 出来的计数）。
+      # 没有 HTTP API 的集成测试：HttpApiServer 那层只在构建期校验，不在这里真发请求。
       # --no-build-cache：确保每次都真正执行，而不是复用 build cache 里的旧结果。
       - name: Unit tests
-        run: ./gradlew test --no-build-cache --console=plain
+        run: |
+          ./gradlew test --no-build-cache --console=plain
+          echo "test_classes=$(find src/test -name '*.java' | wc -l)"
 
       # data() 运行配置：执行数据生成并输出到 src/generated/resources。
       - name: Datagen
@@ -66,6 +69,17 @@ jobs:
           if-no-files-found: error
           # jar 只是给下游取体积/内容用的中间产物，7 天足够；不要占满 artifact 配额。
           retention-days: 7
+
+      # 测试报告：build/reports/tests（JUnit XML + HTML）。红了才需要看，
+      # 所以 if-no-files-found 用 warn 而不是 error；同样 7 天清理。
+      - name: 上传测试报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcadb-test-reports
+          path: build/reports/tests
+          if-no-files-found: warn
+          retention-days: 7
   windows-selftest:
     runs-on: windows-latest
     steps:
@@ -83,3 +97,13 @@ jobs:
       - name: mcadb CLI contract selftest
         run: powershell -NoProfile -ExecutionPolicy Bypass -File bin/mcadb/contract-selftest.ps1
 
+      # 运行时模块自检：确认 main.ps1 靠 #@mcadb-module 标记自动发现模块（json/common/schema/help/run-dir/jar/client/cli），
+      # 且 selftest.ps1 / contract-selftest.ps1 / golden-semantics.ps1 这类测试辅助不被当成运行时模块 dot-source。
+      # 最后一行是 `mcadb selftest: OK <n>/<n> checks passed`。
+      - name: mcadb module selftest
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File bin/mcadb/selftest.ps1
+
+      # P0 动词语义黄金表：逐条断言 --json 信封 / 退出码 / error.code / hint，以及不支持动词指向替代做法。
+      # 假实例 + 假 HTTP 端点，不起任何 JVM。最后一行是 GOLDEN OK: <n> checks。
+      - name: mcadb golden semantics selftest
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File bin/mcadb/golden-semantics.ps1

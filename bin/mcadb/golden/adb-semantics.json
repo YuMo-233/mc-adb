@@ -1,0 +1,825 @@
+{
+  "schemaVersion": 1,
+  "source": "docs/reports/mcadb-ci-semantics-audit.md 3 adb 差距矩阵 + bin/mcadb/*.ps1 现状",
+  "checkedBy": "bin/mcadb/golden-semantics.ps1（行为变了就红；末行 GOLDEN OK: <n> checks）",
+  "exitCodes": {
+    "0": "成功",
+    "1": "参数错误 / 找不到实例 / 找不到项目 / 这个动词不支持",
+    "2": "连不上（curl 失败、空响应、等就绪超时）",
+    "3": "服务端 ok:false，或响应不是 JSON",
+    "5": "launch 等客户端就绪超时（只给 launch）"
+  },
+  "envelope": "{ok:bool, data:any, error:{code,message,hint}|null}；--json 时 stdout 只有一个 JSON 对象，人类提示走 stderr",
+  "verbs": [
+    {
+      "verb": "devices",
+      "adb": "adb devices",
+      "mcadb": "mcadb devices [--json]",
+      "cli": "devices",
+      "equivalence": "等价",
+      "json": true,
+      "success": {
+        "argv": [
+          "devices"
+        ],
+        "target": "none",
+        "exit": 0,
+        "runnable": true,
+        "dataKeys": [
+          "count",
+          "instances"
+        ]
+      },
+      "errors": [],
+      "note": "读实例注册表，不发 HTTP；count=0 也是退出码 0（和 adb devices 空列表一样）"
+    },
+    {
+      "verb": "shell",
+      "adb": "adb shell <command>",
+      "mcadb": "mcadb shell <text ...> [--json]（command 的别名）",
+      "cli": "shell",
+      "equivalence": "变体：透传 Minecraft 客户端指令（POST /api/clientcommand），不是 OS shell",
+      "json": true,
+      "success": {
+        "argv": [
+          "shell",
+          "list"
+        ],
+        "target": "ok",
+        "exit": 0,
+        "runnable": true,
+        "dataKeys": [
+          "ok",
+          "result"
+        ]
+      },
+      "errors": [
+        {
+          "why": "缺少指令文本",
+          "argv": [
+            "shell"
+          ],
+          "target": "none",
+          "exit": 1,
+          "ok": false,
+          "code": "BAD_ARG"
+        },
+        {
+          "why": "服务端 ok:false",
+          "argv": [
+            "shell",
+            "list"
+          ],
+          "target": "refuse",
+          "exit": 3,
+          "ok": false,
+          "code": "FAKE"
+        },
+        {
+          "why": "连不上（死端口）",
+          "argv": [
+            "shell",
+            "list"
+          ],
+          "target": "dead",
+          "exit": 2,
+          "ok": false,
+          "code": "CANNOT_CONNECT"
+        }
+      ]
+    },
+    {
+      "verb": "exec-out",
+      "adb": "adb exec-out <command>",
+      "mcadb": "mcadb call <fn> [k=v | json | --body-file] [--json]",
+      "cli": "call",
+      "equivalence": "变体：结构化函数调用（POST /api/call），拿的是函数返回值不是二进制 stdout",
+      "json": true,
+      "success": {
+        "argv": [
+          "call",
+          "mc.noop"
+        ],
+        "target": "ok",
+        "exit": 0,
+        "runnable": true,
+        "dataKeys": [
+          "ok",
+          "result"
+        ]
+      },
+      "errors": [
+        {
+          "why": "缺少函数名",
+          "argv": [
+            "call"
+          ],
+          "target": "none",
+          "exit": 1,
+          "ok": false,
+          "code": "BAD_ARG"
+        },
+        {
+          "why": "参数既不是 JSON 也不是 key=value",
+          "argv": [
+            "call",
+            "mc.noop",
+            "oops"
+          ],
+          "target": "none",
+          "exit": 1,
+          "ok": false,
+          "code": "BAD_ARG"
+        },
+        {
+          "why": "服务端 ok:false",
+          "argv": [
+            "call",
+            "mc.noop"
+          ],
+          "target": "refuse",
+          "exit": 3,
+          "ok": false,
+          "code": "FAKE"
+        },
+        {
+          "why": "连不上（死端口）",
+          "argv": [
+            "call",
+            "mc.noop"
+          ],
+          "target": "dead",
+          "exit": 2,
+          "ok": false,
+          "code": "CANNOT_CONNECT"
+        }
+      ]
+    },
+    {
+      "verb": "push",
+      "adb": "adb push <local> <remote>",
+      "mcadb": "mcadb push <本地文件> <远端相对路径> [--json]",
+      "cli": "push",
+      "equivalence": "等价（落到实例 run 目录，不是设备文件系统；单文件上限 32MB）",
+      "json": true,
+      "success": {
+        "argv": [
+          "push",
+          "{home}/push-fixture.bin",
+          "data/fixture.bin"
+        ],
+        "target": "ok",
+        "exit": 0,
+        "runnable": true,
+        "dataKeys": [
+          "ok",
+          "path",
+          "bytes"
+        ]
+      },
+      "errors": [
+        {
+          "why": "缺少参数",
+          "argv": [
+            "push"
+          ],
+          "target": "none",
+          "exit": 1,
+          "ok": false,
+          "code": "BAD_ARG"
+        },
+        {
+          "why": "本地文件不存在",
+          "argv": [
+            "push",
+            "{home}/no-such-fixture.bin",
+            "data/no.bin"
+          ],
+          "target": "none",
+          "exit": 1,
+          "ok": false,
+          "code": "BAD_ARG"
+        },
+        {
+          "why": "服务端 ok:false",
+          "argv": [
+            "push",
+            "{home}/push-fixture.bin",
+            "data/fixture.bin"
+          ],
+          "target": "refuse",
+          "exit": 3,
+          "ok": false,
+          "code": "FAKE"
+        },
+        {
+          "why": "连不上（死端口）",
+          "argv": [
+            "push",
+            "{home}/push-fixture.bin",
+            "data/fixture.bin"
+          ],
+          "target": "dead",
+          "exit": 2,
+          "ok": false,
+          "code": "CANNOT_CONNECT"
+        }
+      ]
+    },
+    {
+      "verb": "pull",
+      "adb": "adb pull <remote> [local]",
+      "mcadb": "mcadb pull <远端相对路径> [本地路径 | -o <file>] [--json]",
+      "cli": "pull",
+      "equivalence": "等价（从实例 run 目录拉回，二进制与 JSON 都透传）",
+      "json": true,
+      "success": {
+        "argv": [
+          "pull",
+          "data/fixture.bin",
+          "-o",
+          "{home}/pull-out/pulled.bin"
+        ],
+        "target": "ok",
+        "exit": 0,
+        "runnable": true,
+        "dataKeys": [
+          "path",
+          "bytes"
+        ]
+      },
+      "errors": [
+        {
+          "why": "缺少远端路径",
+          "argv": [
+            "pull"
+          ],
+          "target": "none",
+          "exit": 1,
+          "ok": false,
+          "code": "BAD_ARG"
+        },
+        {
+          "why": "既没有本地路径也没有 -o",
+          "argv": [
+            "pull",
+            "data/fixture.bin"
+          ],
+          "target": "none",
+          "exit": 1,
+          "ok": false,
+          "code": "BAD_ARG"
+        },
+        {
+          "why": "服务端 ok:false",
+          "argv": [
+            "pull",
+            "data/fixture.bin",
+            "-o",
+            "{home}/pull-out/refused.bin"
+          ],
+          "target": "refuse",
+          "exit": 3,
+          "ok": false,
+          "code": "FAKE"
+        },
+        {
+          "why": "连不上（死端口）",
+          "argv": [
+            "pull",
+            "data/fixture.bin",
+            "-o",
+            "{home}/pull-out/dead.bin"
+          ],
+          "target": "dead",
+          "exit": 2,
+          "ok": false,
+          "code": "CANNOT_CONNECT"
+        }
+      ]
+    },
+    {
+      "verb": "logcat",
+      "adb": "adb logcat",
+      "mcadb": "mcadb logcat [--lines <n>] [--json]",
+      "cli": "logcat",
+      "equivalence": "变体：读客户端日志尾部（纯拉取，不是流式 logcat）",
+      "json": true,
+      "success": {
+        "argv": [
+          "logcat",
+          "--lines",
+          "2"
+        ],
+        "target": "ok",
+        "exit": 0,
+        "runnable": true,
+        "dataKeys": [
+          "ok",
+          "lines"
+        ]
+      },
+      "errors": [
+        {
+          "why": "--lines 不是数字",
+          "argv": [
+            "logcat",
+            "--lines",
+            "abc"
+          ],
+          "target": "none",
+          "exit": 1,
+          "ok": false,
+          "code": "BAD_ARG"
+        },
+        {
+          "why": "服务端 ok:false",
+          "argv": [
+            "logcat",
+            "--lines",
+            "2"
+          ],
+          "target": "refuse",
+          "exit": 3,
+          "ok": false,
+          "code": "FAKE"
+        },
+        {
+          "why": "连不上（死端口）",
+          "argv": [
+            "logcat",
+            "--lines",
+            "2"
+          ],
+          "target": "dead",
+          "exit": 2,
+          "ok": false,
+          "code": "CANNOT_CONNECT"
+        }
+      ]
+    },
+    {
+      "verb": "screencap",
+      "adb": "adb exec-out screencap -p",
+      "mcadb": "mcadb shot [-o <file>] [--json]",
+      "cli": "shot",
+      "equivalence": "等价（PNG）；--json 时 PNG 落盘，data.path 指路径",
+      "json": true,
+      "success": {
+        "argv": [
+          "shot",
+          "-o",
+          "{home}/shot.png"
+        ],
+        "target": "ok",
+        "exit": 0,
+        "runnable": true,
+        "dataKeys": [
+          "path",
+          "bytes"
+        ]
+      },
+      "errors": [
+        {
+          "why": "服务端 ok:false（响应不是 PNG）",
+          "argv": [
+            "shot",
+            "-o",
+            "{home}/shot-refused.png"
+          ],
+          "target": "refuse",
+          "exit": 3,
+          "ok": false,
+          "code": "FAKE"
+        },
+        {
+          "why": "连不上（死端口）",
+          "argv": [
+            "shot",
+            "-o",
+            "{home}/shot-dead.png"
+          ],
+          "target": "dead",
+          "exit": 2,
+          "ok": false,
+          "code": "CANNOT_CONNECT"
+        }
+      ]
+    },
+    {
+      "verb": "screenrecord",
+      "adb": "adb shell screenrecord <file>",
+      "mcadb": "mcadb screenrecord [--fps <n>] [--seconds <n>] [-o <dir>] [--json]",
+      "cli": "screenrecord",
+      "equivalence": "变体：录成逐帧 PNG + manifest.json，不是 mp4",
+      "json": true,
+      "success": {
+        "argv": [
+          "screenrecord",
+          "--fps",
+          "2",
+          "--seconds",
+          "1",
+          "-o",
+          "{home}/rec"
+        ],
+        "target": "ok",
+        "exit": 0,
+        "runnable": true,
+        "dataKeys": [
+          "ok",
+          "dir",
+          "frames"
+        ]
+      },
+      "errors": [
+        {
+          "why": "--fps 不是数字",
+          "argv": [
+            "screenrecord",
+            "--fps",
+            "abc"
+          ],
+          "target": "none",
+          "exit": 1,
+          "ok": false,
+          "code": "BAD_ARG"
+        },
+        {
+          "why": "服务端 ok:false",
+          "argv": [
+            "screenrecord",
+            "--fps",
+            "2",
+            "--seconds",
+            "1"
+          ],
+          "target": "refuse",
+          "exit": 3,
+          "ok": false,
+          "code": "FAKE"
+        },
+        {
+          "why": "连不上（死端口）",
+          "argv": [
+            "screenrecord",
+            "--fps",
+            "2",
+            "--seconds",
+            "1"
+          ],
+          "target": "dead",
+          "exit": 2,
+          "ok": false,
+          "code": "CANNOT_CONNECT"
+        }
+      ]
+    },
+    {
+      "verb": "forward",
+      "adb": "adb forward --list",
+      "mcadb": "mcadb forward --list [--json]",
+      "cli": "forward",
+      "equivalence": "变体：只列实例端口，不做真实端口转发",
+      "json": true,
+      "success": {
+        "argv": [
+          "forward",
+          "--list"
+        ],
+        "target": "none",
+        "exit": 0,
+        "runnable": true,
+        "dataKeys": [
+          "count",
+          "forwards"
+        ]
+      },
+      "errors": [
+        {
+          "why": "缺少 --list",
+          "argv": [
+            "forward"
+          ],
+          "target": "none",
+          "exit": 1,
+          "ok": false,
+          "code": "BAD_ARG"
+        }
+      ]
+    },
+    {
+      "verb": "input",
+      "adb": "adb shell input tap|swipe|key|text",
+      "mcadb": "mcadb input tap x y | swipe x1 y1 x2 y2 [ms] | key KEY | text 文本 [--json]",
+      "cli": "input",
+      "equivalence": "等价（走 /api/input/* 五个端点）",
+      "json": true,
+      "success": {
+        "argv": [
+          "input",
+          "tap",
+          "10",
+          "20"
+        ],
+        "target": "ok",
+        "exit": 0,
+        "runnable": true,
+        "dataKeys": [
+          "ok"
+        ]
+      },
+      "errors": [
+        {
+          "why": "缺少动作",
+          "argv": [
+            "input"
+          ],
+          "target": "none",
+          "exit": 1,
+          "ok": false,
+          "code": "BAD_ARG"
+        },
+        {
+          "why": "坐标不是整数",
+          "argv": [
+            "input",
+            "tap",
+            "abc",
+            "20"
+          ],
+          "target": "pinned",
+          "exit": 1,
+          "ok": false,
+          "code": "BAD_ARG"
+        },
+        {
+          "why": "未知动作",
+          "argv": [
+            "input",
+            "hold",
+            "10"
+          ],
+          "target": "ok",
+          "exit": 1,
+          "ok": false,
+          "code": "BAD_ARG"
+        },
+        {
+          "why": "服务端 ok:false",
+          "argv": [
+            "input",
+            "tap",
+            "10",
+            "20"
+          ],
+          "target": "refuse",
+          "exit": 3,
+          "ok": false,
+          "code": "FAKE"
+        },
+        {
+          "why": "连不上（死端口）",
+          "argv": [
+            "input",
+            "tap",
+            "10",
+            "20"
+          ],
+          "target": "dead",
+          "exit": 2,
+          "ok": false,
+          "code": "CANNOT_CONNECT"
+        }
+      ]
+    },
+    {
+      "verb": "version",
+      "adb": "adb version",
+      "mcadb": "mcadb version [--json]",
+      "cli": "version",
+      "equivalence": "等价（多两个：mod 版本来自 /api/health，api 是接口契约版本）",
+      "json": true,
+      "success": {
+        "argv": [
+          "version"
+        ],
+        "target": "ok",
+        "exit": 0,
+        "runnable": true,
+        "dataKeys": [
+          "cli",
+          "mod",
+          "api"
+        ],
+        "dataIs": {
+          "mod": "1.0.0"
+        }
+      },
+      "errors": [
+        {
+          "why": "实例端口连不上：mod 取不到但仍算成功",
+          "argv": [
+            "version"
+          ],
+          "target": "dead",
+          "exit": 0,
+          "ok": true,
+          "dataIs": {
+            "mod": null
+          },
+          "dataKeys": [
+            "cli",
+            "mod",
+            "api"
+          ]
+        }
+      ]
+    },
+    {
+      "verb": "help",
+      "adb": "adb help",
+      "mcadb": "mcadb help [--json]",
+      "cli": "help",
+      "equivalence": "等价（--json 是机器可读的自述：子命令 + 参数 + 返回字段）",
+      "json": true,
+      "success": {
+        "argv": [
+          "help"
+        ],
+        "target": "none",
+        "exit": 0,
+        "runnable": true,
+        "dataKeys": [
+          "commands",
+          "global"
+        ]
+      },
+      "errors": []
+    },
+    {
+      "verb": "stop",
+      "adb": "adb kill-server",
+      "mcadb": "mcadb stop [--project <dir>] [--port <n>] [--json]",
+      "cli": "stop",
+      "equivalence": "变体：只按启动记录里的精确 PID 停，不做模糊匹配",
+      "json": true,
+      "success": {
+        "argv": [
+          "stop",
+          "--project",
+          "{home}/stop-project"
+        ],
+        "target": "none",
+        "exit": 0,
+        "runnable": true,
+        "dataKeys": [
+          "stale",
+          "stopped"
+        ],
+        "dataIs": {
+          "stale": true,
+          "stopped": null
+        }
+      },
+      "errors": [
+        {
+          "why": "没有启动记录",
+          "argv": [
+            "stop",
+            "--project",
+            "{home}/stop-empty"
+          ],
+          "target": "none",
+          "exit": 1,
+          "ok": false,
+          "code": "NO_LAUNCH_RECORD"
+        },
+        {
+          "why": "未知参数",
+          "argv": [
+            "stop",
+            "--bogus"
+          ],
+          "target": "none",
+          "exit": 1,
+          "ok": false,
+          "code": "BAD_ARG"
+        }
+      ]
+    },
+    {
+      "verb": "launch",
+      "adb": "adb start-server（客户端生命周期）",
+      "mcadb": "mcadb launch [--project <dir>] [--port <n>] [--timeout <秒>] [--sync-jar <jar>] [--json]",
+      "cli": "launch",
+      "equivalence": "变体：起 Minecraft 客户端，对齐 jar、写端口、等 /api/health、记 PID",
+      "json": true,
+      "success": {
+        "argv": [
+          "launch",
+          "--project",
+          "{home}/would-need-a-live-client"
+        ],
+        "target": "none",
+        "exit": 0,
+        "runnable": false,
+        "skip": "成功路径要真客户端（gradlew runClient）+ 就绪等待，CI 明令不起 JVM：只校验表里的退出码/信封契约，成功语义照 schema.ps1 与 client.ps1 记账",
+        "dataKeys": [
+          "already",
+          "serial",
+          "port",
+          "pid"
+        ]
+      },
+      "errors": [
+        {
+          "why": "项目目录不存在",
+          "argv": [
+            "launch",
+            "--project",
+            "{home}/no-such-project"
+          ],
+          "target": "none",
+          "exit": 1,
+          "ok": false,
+          "code": "BAD_ARG"
+        },
+        {
+          "why": "未知参数",
+          "argv": [
+            "launch",
+            "--bogus"
+          ],
+          "target": "none",
+          "exit": 1,
+          "ok": false,
+          "code": "BAD_ARG"
+        },
+        {
+          "why": "--timeout 缺少参数",
+          "argv": [
+            "launch",
+            "--timeout"
+          ],
+          "target": "none",
+          "exit": 1,
+          "ok": false,
+          "code": "BAD_ARG"
+        }
+      ]
+    }
+  ],
+  "unsupported": [
+    {
+      "verb": "install",
+      "adb": "adb install <apk>",
+      "mcadb": "（没有 install：mod jar 由 launch/sync-mod-jar 对齐）",
+      "exit": 1,
+      "code": "NOT_SUPPORTED",
+      "argv": [
+        "install",
+        "build/libs/mcadb-1.0.0.jar"
+      ],
+      "hintMustContain": "launch",
+      "alternative": "mcadb launch --project .（自动对齐 run/mods 里的 jar）；批量分发用 bin/sync-mod-jar.ps1"
+    },
+    {
+      "verb": "uninstall",
+      "adb": "adb uninstall <pkg>",
+      "mcadb": "（没有 uninstall：从 run/mods 删 jar）",
+      "exit": 1,
+      "code": "NOT_SUPPORTED",
+      "argv": [
+        "uninstall"
+      ],
+      "hintMustContain": "mods",
+      "alternative": "mcadb stop --project . 之后从 <project>/run/mods 删掉 mcadb-1.0.0.jar"
+    },
+    {
+      "verb": "reboot",
+      "adb": "adb reboot",
+      "mcadb": "（没有 reboot：stop + launch）",
+      "exit": 1,
+      "code": "NOT_SUPPORTED",
+      "argv": [
+        "reboot"
+      ],
+      "hintMustContain": "stop",
+      "alternative": "mcadb stop --project . 然后 mcadb launch --project ."
+    },
+    {
+      "verb": "emulator",
+      "adb": "adb emu <cmd>",
+      "mcadb": "（没有模拟器控制台：客户端生命周期就是 launch/stop）",
+      "exit": 1,
+      "code": "NOT_SUPPORTED",
+      "argv": [
+        "emulator",
+        "-list-avds"
+      ],
+      "hintMustContain": "launch",
+      "alternative": "没有可管理的模拟器；客户端生命周期用 mcadb launch / mcadb stop"
+    }
+  ]
+}

@@ -85,14 +85,14 @@ foreach ($d in $declared) {
     Check ("module " + $d.Name + " exists on disk (declared order " + $d.Order + ")") ([IO.File]::Exists((Join-Path $script:Dir $d.Name))) 'file present'
 }
 
-# 没打标记的 .ps1 只能是入口 main.ps1 或测试辅助（文件名带 test）：
-# 它们不会被 main.ps1 加载，也不需要登记进任何清单。
+# 没打标记的 .ps1 只能是入口 main.ps1 或测试/验收辅助（文件名带 test，
+# 或验收脚本 golden-semantics.ps1）：它们不会被 main.ps1 加载，也不需要登记进任何清单。
 foreach ($f in [IO.Directory]::GetFiles($script:Dir, '*.ps1')) {
     $leaf = [IO.Path]::GetFileName($f)
     if ($registered -contains $leaf) { continue }
     $isEntry = ($leaf -eq 'main.ps1')
-    $isTest = ($leaf -match '(?i)test')
-    Check ("unmarked " + $leaf + " is the entry point or a *test* helper") ($isEntry -or $isTest) 'main.ps1 or *test*.ps1'
+    $isTest = ($leaf -match '(?i)test') -or ($leaf -eq 'golden-semantics.ps1')
+    Check ("unmarked " + $leaf + " is the entry point or a test/acceptance helper") ($isEntry -or $isTest) 'main.ps1, *test*.ps1 or golden-semantics.ps1'
 }
 
 # main.ps1 里不能又冒出一份字面量模块清单（那就是第二个真相源）。
