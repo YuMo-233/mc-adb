@@ -18,6 +18,19 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
+      # 云端 CI 依赖下载缓存（Gradle 部分）：显式缓存 Gradle 用户目录里的依赖包与 wrapper，
+      # 能缓存的别每次重下。setup-gradle@v4 自带缓存保持不动，这里只在其前后补一层 actions/cache。
+      # 仓库没有 gradle/libs.versions.toml，所以 hashFiles 只列列出的三个参数。
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: ${{ runner.os }}-gradle-deps-${{ hashFiles('**/*.gradle*', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-deps-
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
