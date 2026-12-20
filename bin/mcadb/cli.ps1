@@ -102,6 +102,18 @@ function Invoke-McadbMain([string[]]$Arguments) {
         else { Show-Help; exit 0 }
     }
 
+    # 明确「本轮不支持」的 adb 动词：给能照着做的替代路径，而不是笼统的 UNKNOWN_COMMAND。
+    # 特意放在 switch 之外：它们不进 help --json 的子命令表（M5 只认 switch case）。
+    $notSupported = @{
+        install   = '装 jar 走 mcadb launch --project .（它会把 jar 放进 <project>/run/mods 并起客户端）；单独分发 jar 用 bin/sync-mod-jar.ps1'
+        uninstall = '先 mcadb stop --project . 停掉客户端，再从 <project>/run/mods 里删掉 mcadb-1.0.0.jar（别用外部方式乱删运行中的进程）'
+        reboot    = '客户端重启就是 mcadb stop --project . 之后 mcadb launch --project .（需要重连就先 mcadb devices 确认没有旧实例）'
+        emulator  = 'mcadb 管的是客户端实例，不派生模拟器；起客户端用 mcadb launch --project .'
+    }
+    if ($notSupported.ContainsKey([string]$cmd)) {
+        Exit-Contract 1 'NOT_SUPPORTED' ('mcadb: ' + $cmd + ' 不在本轮支持范围内') $notSupported[[string]$cmd]
+    }
+
     # launch/stop 的 --project/--port 已由上面的全局解析收走；
     # 这里只剩它们自己的 --timeout/--sync-jar。
     if ($cmd -eq 'launch' -or $cmd -eq 'stop') {
